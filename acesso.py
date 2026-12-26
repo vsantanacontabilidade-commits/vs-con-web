@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -100,6 +101,8 @@ def inicializar():
         sql(
             "CREATE TABLE IF NOT EXISTS versoes (uid INTEGER PRIMARY KEY, versao INTEGER DEFAULT 1)"
         )
+        sql(f"""CREATE TABLE IF NOT EXISTS pedidos (id {pk} PRIMARY KEY, username TEXT UNIQUE NOT NULL,
+        nome TEXT NOT NULL, senha_hash TEXT NOT NULL, municipio TEXT NOT NULL)""")
         # A conta inicial antiga tem senha pública. Desabilitar até reprovisionar.
         for row in sql(
             "SELECT id,senha_hash FROM usuarios WHERE perfil='admin'"
@@ -125,7 +128,65 @@ def inicializar():
     return True
 
 
-def entrar(login, p, otp=""):
+def solicitar(nome, login, municipio, municipios, senha):
+    login = login.strip().lower()
+    nome = nome.strip()
+    if (
+        not 1 <= len(nome) <= 100
+        or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,49}", login)
+        or login == "admin"
+        or municipio not in municipios
+        or not valida(senha)
+    ):
+        return False
+    with banco() as sql:
+        sql(
+            """INSERT INTO pedidos(username,nome,senha_hash,municipio)
+            SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM usuarios WHERE lower(username)=?)
+            ON CONFLICT(username) DO NOTHING""",
+            login,
+            nome,
+            nova(senha),
+            municipio,
+            login,
+        )
+    return True
+
+
+def decidir(user, pedido, municipios, aprovar):
+    if user["perfil"] != "admin":
+        return False
+    with banco() as sql:
+        r = sql("DELETE FROM pedidos WHERE id=? RETURNING *", pedido).fetchone()
+        if not r:
+            return False
+        evento = "Cadastro recusado"
+        if aprovar:
+            mun = r["municipio"]
+            criado = sql(
+                """INSERT INTO usuarios(username,nome,senha_hash,perfil,municipio_nome,municipio_ibge,ativo,criado_em)
+                SELECT ?,?,?,'externo',?,?,1,? WHERE NOT EXISTS (SELECT 1 FROM usuarios WHERE lower(username)=?)
+                ON CONFLICT(username) DO NOTHING""",
+                r["username"],
+                r["nome"],
+                r["senha_hash"],
+                mun,
+                municipios[mun]["ibge"],
+                datetime.now().isoformat(),
+                r["username"],
+            )
+            evento = (
+                "Cadastro aprovado"
+                if criado.rowcount
+                else "Cadastro duplicado descartado"
+            )
+        registrar(sql, user["id"], evento + " de " + r["username"])
+        return not aprovar or bool(criado.rowcount)
+
+
+def entrar(login, p, otp="", *, nova_senha=None):
+    if nova_senha is not None and (not valida(nova_senha) or nova_senha == p):
+        return
     with banco() as sql:
         row = sql(
             "SELECT * FROM usuarios WHERE lower(username)=? AND ativo=1",
@@ -166,6 +227,17 @@ def entrar(login, p, otp=""):
             now // 30 if key else 0,
             uid,
         )
+        if nova_senha is not None:
+            if not sql(
+                "UPDATE usuarios SET senha_hash=? WHERE id=? AND ativo=1 AND senha_hash=?",
+                nova(nova_senha),
+                uid,
+                row["senha_hash"],
+            ).rowcount:
+                return
+            sql("UPDATE versoes SET versao=versao+1 WHERE uid=?", uid)
+            registrar(sql, uid, "Alteração de senha na tela de acesso")
+            return True
         if not row["senha_hash"].startswith("v2$"):
             sql("UPDATE usuarios SET senha_hash=? WHERE id=?", nova(p), uid)
         sql("INSERT INTO versoes(uid) VALUES (?) ON CONFLICT(uid) DO NOTHING", uid)
@@ -228,6 +300,32 @@ def senha(user):
 def administrar(user, municipios):
     if user["perfil"] != "admin":
         return
+    with banco() as sql:
+        pedidos = [
+            dict(r)
+            for r in sql(
+                "SELECT id,username,nome,municipio FROM pedidos ORDER BY id"
+            ).fetchall()
+        ]
+    if pedidos:
+        st.subheader("Cadastros pendentes")
+        st.caption(
+            "Confirme a identidade do solicitante e o município antes de aprovar."
+        )
+        pedido = st.selectbox(
+            "Solicitação",
+            pedidos,
+            format_func=lambda r: f"{r['username']} • {r['municipio']} • {r['nome']}",
+        )
+        a, b = st.columns(2)
+        aprovar = a.button("Aprovar cadastro", key=f"aprovar{pedido['id']}")
+        if aprovar or b.button("Recusar cadastro", key=f"recusar{pedido['id']}"):
+            if decidir(user, pedido["id"], municipios, aprovar):
+                st.rerun()
+            st.warning(
+                "Solicitação já processada ou usuário existente. Atualize a página."
+            )
+    st.subheader("Cadastro pelo administrador")
     with st.form("novo", clear_on_submit=True):
         a, b = st.columns(2)
         nome = a.text_input("Nome ou órgão").strip()

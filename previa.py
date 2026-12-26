@@ -1,5 +1,6 @@
 """Prévia paginada do mesmo arquivo PDF oferecido para download."""
 
+import base64
 import hashlib
 import io
 import threading
@@ -56,11 +57,49 @@ def opcoes(p, k, r, nome, acao):
             width="stretch",
             caption=f"Página {pagina} de {quantidade} • A4 paisagem",
         )
-    st.download_button(
-        "Baixar PDF",
+    baixar, imprimir_col = st.columns(2)
+    baixar.download_button(
+        "Gerar e baixar PDF" if acao == "Consulta" else "Baixar PDF",
         data,
         file_name=nome,
         mime="application/pdf",
         type="primary",
+        width="stretch",
         on_click="ignore",
     )
+    if imprimir_col.button("Imprimir", width="stretch", key="print_" + chave):
+        with _lock, pdfium.PdfDocument(data) as doc:
+            total = len(doc)
+        paginas = [
+            base64.b64encode(renderizar(data, i)[0]).decode("ascii")
+            for i in range(total)
+        ]
+        st.caption("Se o navegador bloquear a impressão, baixe o PDF e use Ctrl + P.")
+        st.html(
+            """<script>
+        (async () => {
+          const frame = document.createElement("iframe");
+          frame.title = "Impressão do relatório";
+          frame.style.cssText = "position:fixed;width:1px;height:1px;bottom:0;right:0;border:none";
+          document.body.appendChild(frame);
+          const doc = frame.contentDocument;
+          const style = doc.createElement("style");
+          style.textContent = "@page{size:A4 landscape;margin:0}body{margin:0}img{display:block;width:100%;height:209mm;object-fit:contain;break-after:page}img:last-child{break-after:auto}";
+          doc.head.appendChild(style);
+          const pages = """
+            + str(paginas)
+            + """;
+          await Promise.all(pages.map(src => {
+            const img = doc.createElement("img");
+            img.src = "data:image/png;base64," + src;
+            doc.body.appendChild(img);
+            return img.decode();
+          }));
+          frame.contentWindow.onafterprint = () => setTimeout(()=>frame.remove(),500);
+          setTimeout(()=>frame.remove(),300000);
+          frame.contentWindow.focus();
+          frame.contentWindow.print();
+        })();
+        </script>""",
+            unsafe_allow_javascript=True,
+        )

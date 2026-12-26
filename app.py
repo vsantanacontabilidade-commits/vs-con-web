@@ -120,7 +120,7 @@ def cobertura(p):
         st.warning(
             "Há competências sem retorno do TCE-SP. Consulte a situação abaixo. Os dados do Siconfi permanecem separados."
         )
-    with st.expander("Situação por mês e acesso ao portal", expanded=falta):
+    with st.expander("Situação por mês e acesso ao portal", expanded=False):
         st.dataframe(tcesp.situacao(p), hide_index=True)
         for tipo in tcesp.TIPOS:
             st.link_button(
@@ -292,28 +292,92 @@ def tela_login() -> None:
             + "<h1>VS Con — Acesso Seguro</h1><p>VS Santana Contabilidade LTDA</p></div>",
             unsafe_allow_html=True,
         )
-        with st.form("form_login", clear_on_submit=True):
+        acao = st.radio(
+            "Acesso",
+            ["Entrar", "Cadastrar-se", "Alterar senha"],
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+        if acao == "Cadastrar-se":
+            st.caption(
+                "O administrador precisa aprovar seu cadastro antes do primeiro acesso."
+            )
+            with st.form("pedido", clear_on_submit=True):
+                nome = st.text_input("Nome ou órgão", max_chars=100)
+                mun = st.selectbox(
+                    "Município",
+                    list(MUNICIPIOS),
+                    index=None,
+                    placeholder="Selecione o município",
+                )
+                login = st.text_input(
+                    "Usuário",
+                    max_chars=50,
+                    help="Use de 3 a 50 caracteres. Comece com letra ou número. Também são permitidos ponto, hífen e sublinhado. Use letras sem acento.",
+                )
+                senha = st.text_input(
+                    "Senha • mínimo de 8 caracteres", type="password", max_chars=256
+                )
+                repetir = st.text_input(
+                    "Confirme a senha", type="password", max_chars=256
+                )
+                if st.form_submit_button(
+                    "Solicitar cadastro", width="stretch", type="primary"
+                ):
+                    if senha != repetir:
+                        st.error("As senhas precisam ser iguais.")
+                    elif auth.solicitar(nome, login, mun, MUNICIPIOS, senha):
+                        st.success(
+                            "Se o usuário estiver disponível, o pedido seguirá para aprovação. Após a liberação, selecione Entrar."
+                        )
+                    else:
+                        st.error(
+                            "Confira nome, município e senha. Escolha um usuário de pelo menos 3 caracteres, sem espaços ou acentos. O nome admin é reservado."
+                        )
+            return
+        troca = acao == "Alterar senha"
+        if troca:
+            st.caption(
+                "Informe a senha atual. Se a esqueceu, procure o responsável pelo sistema."
+            )
+        with st.form("troca_publica" if troca else "form_login", clear_on_submit=True):
             u = st.text_input("Usuário")
-            p = st.text_input("Senha", type="password", max_chars=256)
+            p = st.text_input(
+                "Senha atual" if troca else "Senha", type="password", max_chars=256
+            )
+            if troca:
+                nova = st.text_input(
+                    "Nova senha • mínimo de 8 caracteres",
+                    type="password",
+                    max_chars=256,
+                )
+                confirmar = st.text_input(
+                    "Confirme a nova senha", type="password", max_chars=256
+                )
             otp = (
                 st.text_input("Código do administrador", max_chars=6)
                 if auth.setting("VS_ADMIN_TOTP")
                 else ""
             )
             if st.form_submit_button(
-                "Entrar no sistema", width="stretch", type="primary"
+                "Salvar nova senha" if troca else "Entrar no sistema",
+                width="stretch",
+                type="primary",
             ):
-                user = auth.entrar(u, p, otp)
-                if user:
-                    st.session_state.clear()
-                    st.session_state.ticket = user
-                    st.rerun()
-                else:
+                if troca and (not auth.valida(nova) or nova != confirmar or p == nova):
+                    st.error(
+                        "Use uma nova senha diferente da atual, com pelo menos 8 caracteres, e confirme nos dois campos."
+                    )
+                    return
+                resultado = auth.entrar(u, p, otp, nova_senha=nova if troca else None)
+                if not resultado:
                     st.error("Acesso recusado. Após 5 erros, aguarde 15 minutos.")
-
-        st.caption(
-            "Para trocar sua senha, entre no sistema e selecione Alterar senha no menu lateral."
-        )
+                elif troca:
+                    st.success("Senha alterada. Selecione Entrar e use a nova senha.")
+                else:
+                    st.session_state.clear()
+                    st.session_state.ticket = resultado
+                    st.rerun()
 
 
 def carregar(nome, ibge, ano, bim, freq, per, consultar=True):
@@ -682,10 +746,20 @@ def visualizar(p, impressao):
                         p["caixa"] = vals
             if st.button("Retirar complemento"):
                 p.pop("caixa", None)
+    incompleto = False
     if escolha == "TCE-SP":
         r = tcesp.relatorio(p, k)
-        if not r[2] or p["tcesp"][tipo].competencia.nunique() < 2 * p["bimestre"]:
-            cobertura(p)
+        incompleto = (
+            not r[2] or p["tcesp"][tipo].competencia.nunique() < 2 * p["bimestre"]
+        )
+        if not r[2] and p["df_rreo"].shape[0]:
+            alternativo = f.relatorio(p, k, poder)
+            if alternativo[2]:
+                st.warning(
+                    f"O TCE-SP não retornou {tipo} para este período. A consulta abaixo e o PDF usam exclusivamente o RREO do Siconfi."
+                )
+                escolha = "Siconfi • RREO"
+                r = alternativo
     elif x:
         r = comparativo(p, x) if k == "aud" else audesp.quadro(x, p["ano"], k)
         p = {**p, "local": x}
@@ -693,7 +767,13 @@ def visualizar(p, impressao):
         r = f.relatorio(p, k, poder)
     ref, nota, blocos = r
     if not blocos:
-        st.warning("Sem dados suficientes para este relatório.")
+        if incompleto:
+            cobertura(p)
+        st.warning(
+            "Sem dados suficientes para este relatório. Confira a competência ou inclua os valores em Execução mensal."
+            if k in ("rec", "des")
+            else "Sem dados suficientes para este relatório."
+        )
         if k in ("educ", "eti", "saude", "fundeb") and p["ano"] == 2026:
             st.info(
                 "Em Fontes e importação, complete o Anexo "
@@ -703,19 +783,19 @@ def visualizar(p, impressao):
         return
     st.markdown(f"**{ref} · {periodo(p, k)}**")
     st.caption(nota)
-    if impressao:
-        nome = (
-            f"VS_{p['ibge']}_{p['ano']}_"
-            + (
-                f"{p['freq']}{p['periodo']}_{poder}"
-                if k == "pessoal"
-                else f"B{p['bimestre']}"
-            )
-            + (f"_M{x['mes']}_{x['origem'].split()[0]}_{x['tipo']}" if x else "")
-            + ("_TCESP" if escolha == "TCE-SP" else "")
-            + f"_{k}.pdf"
+    nome = (
+        f"VS_{p['ibge']}_{p['ano']}_"
+        + (
+            f"{p['freq']}{p['periodo']}_{poder}"
+            if k == "pessoal"
+            else f"B{p['bimestre']}"
         )
-        previa.opcoes(p, k, r, nome, acao)
+        + (f"_M{x['mes']}_{x['origem'].split()[0]}_{x['tipo']}" if x else "")
+        + ("_TCESP" if escolha == "TCE-SP" else "")
+        + f"_{k}.pdf"
+    )
+    previa.opcoes(p, k, r, nome, acao if impressao else "Consulta")
+    if impressao:
         original = None if x or escolha == "TCE-SP" else arquivo(p, k, poder)
         if original:
             st.download_button(
@@ -726,6 +806,8 @@ def visualizar(p, impressao):
             st.caption(
                 "O Excel reúne o anexo de referência. Confira os campos vazios e a aba Conferir, se houver. O PDF individualiza o tema escolhido."
             )
+        if incompleto:
+            cobertura(p)
         return
     for title, df in blocos:
         st.markdown("**" + title + "**")
@@ -739,6 +821,8 @@ def visualizar(p, impressao):
             width="stretch",
             column_config={"Especificação": st.column_config.TextColumn(width="large")},
         )
+    if incompleto:
+        cobertura(p)
 
 
 def main():
@@ -868,6 +952,7 @@ def main():
                 if key in ss.get("pack", {}):
                     novo[key] = ss.pack[key]
             ss.pack = novo
+            st.rerun()
     if "pack" not in ss and area in (
         "Execução mensal",
         "Relatórios",

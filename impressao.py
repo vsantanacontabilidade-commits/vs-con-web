@@ -10,6 +10,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import (
+    CondPageBreak,
     LongTable,
     Paragraph,
     SimpleDocTemplate,
@@ -134,10 +135,8 @@ def imprimir(p, k, rel):
                 True,
                 verde,
             )
-            titulo.style.keepWithNext = True
             tit_space = Spacer(1, 4)
-            tit_space.keepWithNext = True
-            story.extend([Spacer(1, 9), titulo, tit_space])
+            story.extend([CondPageBreak(128), Spacer(1, 9), titulo, tit_space])
             rows = [
                 [
                     texto(mes(c, p, k), 8, True, "#FFFFFF", 2 if i else 0)

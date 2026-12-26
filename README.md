@@ -12,11 +12,19 @@ A migração revoga as credenciais administrativas legadas. Usuários externos n
 - **DATABASE_URL** seleciona PostgreSQL. Use banco persistente com conexão protegida e cópias de segurança. Em banco vazio, a aplicação inicializa as tabelas. Trocar a conexão não transfere os usuários do SQLite.
 - **VS_DB_PATH** indica um caminho SQLite persistente, se disponível. Sem essas opções, o arquivo local vs_con.db pode se perder quando a hospedagem for recriada, reativando o provisionamento inicial. Não use armazenamento temporário para cadastros em produção.
 
+## Acesso pela tela inicial
+
+Em **Cadastrar-se**, informe nome, usuário, município e senha. O administrador confere os dados em **Administração → Cadastros pendentes** e aprova ou recusa a solicitação. Apenas a aprovação libera o perfil externo para o município indicado. Um pedido nunca substitui uma conta existente.
+
+Em **Alterar senha**, informe usuário, senha atual e a nova senha duas vezes. Se houver segundo fator administrativo, informe o código. A troca invalida as sessões anteriores. Volte a **Entrar**. A troca exige a senha atual e respeita o bloqueio de tentativas.
+
 ## Consultas e impressão
 
 Escolha município, exercício, bimestre e periodicidade do RGF. Consulte os dados oficiais. O período do RGF é o último quadrimestre ou semestre completo até aquele bimestre no exercício. A periodicidade deve corresponder à adotada pelo ente. O painel informa ausências. O botão de atualização refaz as consultas. Em **Relatórios**, escolha o tema. **Impressão** mantém a seleção e prepara o PDF A4. Selecione o Poder no relatório de pessoal.
 
 Em **Consultar dados oficiais**, o sistema busca receitas e despesas mensais no Portal da Transparência Municipal do TCE-SP até o fim do bimestre. Em **Relatórios**, selecione **Execução da Receita** ou **Execução da Despesa** e escolha **TCE-SP** em **Fonte da execução**. Confira os meses recebidos em **Fontes e importação**. Use **Buscar meses pendentes no TCE-SP** para completar uma consulta parcial. Ao importar um retorno do portal, confira o município e o exercício. As fontes permanecem separadas para evitar duplicidade.
+
+Em **Relatórios**, as tabelas e os botões **Imprimir** e **Gerar e baixar PDF** aparecem antes do diagnóstico de cobertura. Se a fonte selecionada for TCE-SP e não houver registros para o tema, o sistema exibe o RREO disponível para o mesmo período, com aviso e identificação da fonte no PDF. Em consulta parcial, apenas os registros recebidos do TCE-SP entram no relatório.
 
 Em **Impressão**, escolha o relatório e a fonte aplicável. Em **Ação de impressão**, selecione **Visualizar** para conferir as páginas ou **Gerar em PDF** para acessar **Baixar PDF**.
 

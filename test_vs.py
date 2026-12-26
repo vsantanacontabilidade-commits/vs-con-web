@@ -128,3 +128,42 @@ class Acesso(unittest.TestCase):
                 sql("UPDATE usuarios SET ativo=0")
             self.assertIsNone(acesso.sessao(ticket))
             acesso.inicializar.clear()
+
+    def test_cadastro_e_troca(self):
+        p = secrets.token_hex(8)
+        novo = secrets.token_hex(4)
+        m = {"Cidade": {"ibge": "1234567"}}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(
+                os.environ,
+                {
+                    "VS_DB_PATH": tmp + "/teste.db",
+                    "DATABASE_URL": "",
+                    "VS_ADMIN_PASSWORD": p,
+                    "VS_ADMIN_TOTP": "",
+                },
+            ),
+        ):
+            acesso.inicializar.clear()
+            self.assertTrue(acesso.inicializar())
+            admin = acesso.sessao(acesso.entrar("admin", p))
+            self.assertFalse(acesso.solicitar("Teste", "Admin", "Cidade", m, p))
+            self.assertTrue(acesso.solicitar("Teste", "teste", "Cidade", m, p))
+            acesso.solicitar("Outro", "Teste", "Cidade", m, novo)
+            self.assertIsNone(acesso.entrar("teste", p))
+            self.assertFalse(acesso.decidir({"perfil": "externo"}, 1, m, True))
+            self.assertTrue(acesso.decidir(admin, 1, m, True))
+            ticket = acesso.entrar("teste", p)
+            self.assertEqual(acesso.sessao(ticket)["perfil"], "externo")
+            self.assertFalse(acesso.entrar("teste", "erro", nova_senha=novo))
+            self.assertTrue(acesso.entrar("teste", p, nova_senha=novo))
+            self.assertIsNone(acesso.sessao(ticket))
+            self.assertIsNone(acesso.entrar("teste", p))
+            self.assertTrue(acesso.entrar("teste", novo))
+            acesso.solicitar("Outro", "outro", "Cidade", m, p)
+            with acesso.banco() as sql:
+                pid = sql("SELECT id FROM pedidos").fetchone()["id"]
+            self.assertTrue(acesso.decidir(admin, pid, m, False))
+            self.assertIsNone(acesso.entrar("outro", p))
+            acesso.inicializar.clear()

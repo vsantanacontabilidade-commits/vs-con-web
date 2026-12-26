@@ -127,7 +127,10 @@ def consultar(slug, ano, fim, anterior=None):
     partes = dict((anterior or {}).get("partes", {}))
     status = dict((anterior or {}).get("status", {}))
     inicio = time.monotonic()
-    jobs = [(m, t) for m in range(fim, 0, -1) for t in TIPOS if (m, t) not in partes]
+    # Intercale o início e o fim do período para não concentrar a primeira
+    # tentativa nos dois meses mais recentes, que podem ainda não estar publicados.
+    meses = sorted(range(1, fim + 1), key=lambda m: min(m - 1, fim - m))
+    jobs = [(m, t) for m in meses for t in TIPOS if (m, t) not in partes]
     jobs.sort(
         key=lambda j: status.get(j, "").startswith(("HTTP", "Tempo", "Falha", "Limite"))
     )
