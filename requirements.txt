@@ -7,3 +7,4 @@ psycopg[binary]>=3.2
 pyotp>=2.9
 defusedxml>=0.7.1
 Pillow>=10
+pypdfium2>=4.30,<6

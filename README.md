@@ -16,6 +16,10 @@ A migração revoga as credenciais administrativas legadas. Usuários externos n
 
 Escolha município, exercício, bimestre e periodicidade do RGF. Consulte os dados oficiais. O período do RGF é o último quadrimestre ou semestre completo até aquele bimestre no exercício. A periodicidade deve corresponder à adotada pelo ente. O painel informa ausências. O botão de atualização refaz as consultas. Em **Relatórios**, escolha o tema. **Impressão** mantém a seleção e prepara o PDF A4. Selecione o Poder no relatório de pessoal.
 
+Em **Consultar dados oficiais**, o sistema busca receitas e despesas mensais no Portal da Transparência Municipal do TCE-SP até o fim do bimestre. Em **Relatórios**, selecione **Execução da Receita** ou **Execução da Despesa** e escolha **TCE-SP** em **Fonte da execução**. Confira os meses recebidos em **Fontes e importação**. Use **Buscar meses pendentes no TCE-SP** para completar uma consulta parcial. Ao importar um retorno do portal, confira o município e o exercício. As fontes permanecem separadas para evitar duplicidade.
+
+Em **Impressão**, escolha o relatório e a fonte aplicável. Em **Ação de impressão**, selecione **Visualizar** para conferir as páginas ou **Gerar em PDF** para acessar **Baixar PDF**.
+
 | Tema | Referência e método |
 |---|---|
 | Execução e resultado orçamentário | RREO 1. Receita realizada menos despesa liquidada nos bimestres 1 a 5 e empenhada no 6. O comparativo com empenhos aparece à parte. |

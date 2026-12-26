@@ -1,0 +1,236 @@
+"""Portal da Transparência Municipal do TCE-SP. Consulta por mês e por natureza."""
+
+import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal, InvalidOperation
+
+import pandas as pd
+import requests
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
+
+BASE = "https://transparencia.tce.sp.gov.br"
+TIPOS = {"receitas": "vl_arrecadacao", "despesas": "vl_despesa"}
+MESES = "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro".split()
+
+
+def centavos(v):
+    s = str(v).strip().replace("R$", "").strip()
+    if "," in s:
+        if not re.fullmatch(r"[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+),\d{1,2}", s):
+            raise ValueError
+        s = s.replace(".", "").replace(",", ".")
+    elif isinstance(v, str) and re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+", s):
+        s = s.replace(".", "")
+    valor = Decimal(s) * 100
+    if not valor.is_finite() or abs(valor) > 10**17 or valor != int(valor):
+        raise ValueError
+    return int(valor)
+
+
+def decodificar(data, tipo, ano, mes):
+    campo = TIPOS[tipo]
+    if data.lstrip().startswith(b"<"):
+        raiz = ET.fromstring(data, forbid_dtd=True)
+        if raiz.tag.lower().endswith("html"):
+            raise ValueError
+        linhas = []
+        for no in raiz.iter():
+            if any(el.tag.split("}")[-1] == campo for el in no):
+                linhas.append({el.tag.split("}")[-1]: el.text or "" for el in no})
+        if not linhas:
+            raise ValueError
+    else:
+        linhas = json.loads(data)
+        if isinstance(linhas, dict):
+            linhas = next(
+                (linhas[k] for k in (tipo, "data", "items", "dados") if k in linhas),
+                None,
+            )
+    if not isinstance(linhas, list):
+        raise ValueError
+    if not linhas:
+        return pd.DataFrame()
+    if not all(isinstance(x, dict) for x in linhas):
+        raise ValueError
+    df = pd.DataFrame(linhas)
+    if any(
+        col in df and not df[col].astype(str).eq(str(ano)).all()
+        for col in ("ano", "exercicio")
+    ):
+        raise ValueError
+    if any(
+        not isinstance(x, str) or not x.strip()
+        for col in ("orgao", "evento")
+        if col in df
+        for x in df[col].dropna()
+    ):
+        raise ValueError
+    if tipo == "despesas" and "evento" in df and df.evento.isna().any():
+        raise ValueError
+    for col in df.select_dtypes(include=["object", "string"]):
+        if col != campo:
+            df[col] = df[col].map(
+                lambda v: "'" + v if isinstance(v, str) and v.startswith("=") else v
+            )
+    if not {"orgao", "mes", campo}.issubset(df) or (
+        tipo == "despesas" and "evento" not in df
+    ):
+        raise ValueError
+    aceitos = {str(mes), f"{mes:02d}", MESES[mes - 1], MESES[mes - 1].replace("ç", "c")}
+    if not df.mes.astype(str).str.strip().str.lower().isin(aceitos).all():
+        raise ValueError
+    df["competencia"] = f"{mes:02d}/{ano}"
+    df["centavos"] = df[campo].map(centavos)
+    return df
+
+
+def mensal(slug, ano, mes, tipo):
+    erros = []
+    for host, formato in [(BASE, "json"), (BASE.replace("://", "://www."), "xml")]:
+        try:
+            r = requests.get(
+                f"{host}/api/{formato}/{tipo}/{slug}/{ano}/{mes}",
+                timeout=(4, 12),
+                headers={"Accept": "application/json, application/xml, text/xml, */*"},
+            )
+            if r.status_code == 429:
+                return None, "Limite de consultas do TCE-SP"
+            if r.status_code != 200:
+                erros.append(f"HTTP {r.status_code}")
+                continue
+            df = decodificar(r.content, tipo, ano, mes)
+            if df.empty:
+                return None, "Sem lançamentos publicados"
+            return df, f"{len(df):,} registros".replace(",", ".")
+        except requests.Timeout:
+            erros.append("Tempo esgotado")
+        except requests.RequestException:
+            erros.append("Falha de conexão")
+        except (
+            ValueError,
+            TypeError,
+            InvalidOperation,
+            ET.ParseError,
+            DefusedXmlException,
+            LookupError,
+            OverflowError,
+        ):
+            erros.append("Formato ou competência incompatível")
+    return None, " / ".join(dict.fromkeys(erros))
+
+
+def consultar(slug, ano, fim, anterior=None):
+    # Uma nova tentativa de pendências conserva os meses já carregados nesta sessão.
+    partes = dict((anterior or {}).get("partes", {}))
+    status = dict((anterior or {}).get("status", {}))
+    inicio = time.monotonic()
+    jobs = [(m, t) for m in range(fim, 0, -1) for t in TIPOS if (m, t) not in partes]
+    jobs.sort(
+        key=lambda j: status.get(j, "").startswith(("HTTP", "Tempo", "Falha", "Limite"))
+    )
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for i in range(0, len(jobs), 4):
+            lote = jobs[i : i + 4]
+            futuros = {j: pool.submit(mensal, slug, ano, *j) for j in lote}
+            for j, futuro in futuros.items():
+                df, msg = futuro.result()
+                status[j] = msg
+                if df is not None:
+                    partes[j] = df
+            if (
+                time.monotonic() - inicio > 45
+                or any("Limite de consultas" in status[j] for j in lote)
+                or all(
+                    status[j].startswith(
+                        ("HTTP 5", "Tempo esgotado", "Falha de conexão")
+                    )
+                    for j in lote
+                )
+            ):
+                for j in jobs[i + len(lote) :]:
+                    status[j] = "Pendente de nova tentativa"
+                break
+    return montar(partes, status, fim)
+
+
+def montar(partes, status, fim):
+    saida = {"partes": partes, "status": status}
+    for t in TIPOS:
+        dfs = [partes[(m, t)] for m in range(1, fim + 1) if (m, t) in partes]
+        saida[t] = pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
+    return saida
+
+
+def situacao(p):
+    status = p["tcesp"].get("status", {})
+    return pd.DataFrame(
+        [
+            {
+                "Mês": f"{m:02d}/{p['ano']}",
+                **{t.capitalize(): status.get((m, t), "Não consultado") for t in TIPOS},
+            }
+            for m in range(1, 2 * p["bimestre"] + 1)
+        ]
+    )
+
+
+def relatorio(p, k):
+    tipo = "receitas" if k == "rec" else "despesas"
+    df = p["tcesp"][tipo]
+    ref = "TCE-SP • Portal da Transparência Municipal"
+    if df.empty:
+        return ref, "Sem lançamentos disponíveis.", []
+    meses = df.competencia.nunique()
+    fim = 2 * p["bimestre"]
+    nota = f"{meses} de {fim} meses com registros. "
+    if meses < fim:
+        nota += "Consulta parcial. Meses ausentes não foram considerados. "
+
+    if any(
+        msg.startswith("Importado")
+        for (m, t), msg in p["tcesp"].get("status", {}).items()
+        if t == tipo
+    ):
+        nota += " Inclui arquivos importados pelo usuário. "
+
+    def grupo(chave):
+        a = df.groupby(chave, dropna=False, sort=False).centavos.sum()
+        return pd.DataFrame(
+            {"Especificação": a.index.astype(str), "Valor (R$)": a.values / 100}
+        )
+
+    if k == "rec":
+        blocos = [("Arrecadação por mês", grupo("competencia"))]
+        if "ds_fonte_recurso" in df:
+            blocos.append(("Arrecadação por fonte", grupo("ds_fonte_recurso")))
+        if "ds_alinea" in df:
+            blocos.append(("Arrecadação por alínea", grupo("ds_alinea")))
+        blocos.append(("Arrecadação por órgão", grupo("orgao")))
+        if meses == fim:
+            blocos[0][1].loc[meses] = [
+                "Total dos registros retornados",
+                df.centavos.sum() / 100,
+            ]
+    else:
+        nota += "Eventos apresentados separadamente, com o sinal publicado. Não some empenhos, liquidações e pagamentos."
+        blocos = []
+        for titulo, chave in [
+            ("Movimentos mensais por evento", "competencia"),
+            ("Movimentos por órgão e evento", "orgao"),
+        ]:
+            t = (
+                df.pivot_table(
+                    index=chave, columns="evento", values="centavos", aggfunc="sum"
+                )
+                / 100
+            )
+            if t.empty:
+                continue
+            if meses == fim and chave == "competencia":
+                t.loc["Total por evento"] = t.sum(min_count=1)
+            t.index = t.index.astype(str)
+            blocos.append((titulo, t.rename_axis("Especificação").reset_index()))
+    return ref, nota, blocos

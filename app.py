@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -16,8 +17,10 @@ from defusedxml import ElementTree as ET
 import acesso as auth
 import audesp
 import fiscal as f
+import previa
+import tcesp
 from complementos import importar, modelo
-from impressao import imprimir, mes, numero, periodo
+from impressao import mes, numero, periodo
 from marca import LOGO, marcar_planilha
 from planilha import arquivo
 
@@ -37,7 +40,7 @@ LOGO_HTML = (
     + '" alt="VS Santana Contabilidade" style="width:clamp(64px,9vw,108px);height:auto;border-radius:8px;flex-shrink:0">'
 )
 SICONFI_BASE = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt"
-TCESP_API_BASE = "https://transparencia.tce.sp.gov.br/api/json"
+
 HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/8.0"}
 
 MUNICIPIOS = {
@@ -81,63 +84,96 @@ MAPA_COLUNAS_TCE = {
 def formatar_tabela_tce(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df
-    out = df.drop(columns=["valor_num"], errors="ignore").copy()
-    for col in ("vl_despesa", "vl_arrecadacao"):
-        if col in out.columns:
-            nums = pd.to_numeric(
-                out[col]
-                .astype(str)
-                .str.replace(".", "", regex=False)
-                .str.replace(",", ".", regex=False),
-                errors="coerce",
-            )
-            out[col] = nums.apply(lambda v: f"R$ {numero(v)}" if pd.notna(v) else "—")
+    out = df.drop(columns=["centavos"], errors="ignore").copy()
+    for col in tcesp.TIPOS.values():
+        if col in out:
+            out[col] = df.centavos.map(lambda v: numero(v / 100))
     return out.rename(
-        columns={k: v for k, v in MAPA_COLUNAS_TCE.items() if k in out.columns}
+        columns={
+            **MAPA_COLUNAS_TCE,
+            "ds_fonte_recurso": "Fonte",
+            "ds_cd_aplicacao_fixo": "Aplicação",
+            "ds_alinea": "Alínea",
+            "ds_subalinea": "Subalínea",
+        }
     )
 
 
-def _normalizar_moeda(serie: pd.Series) -> pd.Series:
-    return pd.to_numeric(
-        serie.astype(str)
-        .str.strip()
-        .str.replace(".", "", regex=False)
-        .str.replace(",", ".", regex=False),
-        errors="coerce",
-    ).fillna(0.0)
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def buscar_tcesp_periodo(slug: str, ano: int, mes_fim: int) -> dict[str, pd.DataFrame]:
-    resultado: dict[str, pd.DataFrame] = {
-        "despesas": pd.DataFrame(),
-        "receitas": pd.DataFrame(),
+def cobertura(p):
+    t = p["tcesp"]
+    total = 2 * p["bimestre"]
+    slug = MUNICIPIOS[p["mun_nome"]]["slug"]
+    st.subheader("TCE-SP • Execução municipal")
+    partes = t.get("partes", {})
+    contagem = {
+        tipo: sum((m, tipo) in partes for m in range(1, total + 1))
+        for tipo in tcesp.TIPOS
     }
-    for tipo in ("despesas", "receitas"):
-        partes = []
-        for m in range(1, mes_fim + 1):
-            try:
-                r = requests.get(
-                    f"{TCESP_API_BASE}/{tipo}/{slug}/{ano}/{m}",
-                    headers=HEADERS,
-                    timeout=18,
-                )
-                if r.status_code == 200 and isinstance(r.json(), list) and r.json():
-                    df_m = pd.DataFrame(r.json())
-                    df_m["competencia"] = f"{m:02d}/{ano}"
-                    partes.append(df_m)
-            except Exception:
-                continue
-        if partes:
-            df = pd.concat(partes, ignore_index=True)
-            col = (
-                "vl_despesa"
-                if "vl_despesa" in df.columns
-                else ("vl_arrecadacao" if "vl_arrecadacao" in df.columns else None)
+    st.write(
+        " · ".join(
+            f"{k.capitalize()} — {n} de {total} meses com dados"
+            for k, n in contagem.items()
+        )
+    )
+    falta = len(partes) < 2 * total
+    if falta:
+        st.warning(
+            "Há competências sem retorno do TCE-SP. Consulte a situação abaixo. Os dados do Siconfi permanecem separados."
+        )
+    with st.expander("Situação por mês e acesso ao portal", expanded=falta):
+        st.dataframe(tcesp.situacao(p), hide_index=True)
+        for tipo in tcesp.TIPOS:
+            st.link_button(
+                f"Abrir {tipo} no TCE-SP",
+                f"{tcesp.BASE}/municipio/{slug}/{p['ano']}/{tipo}",
             )
-            df["valor_num"] = _normalizar_moeda(df[col]) if col else 0.0
-            resultado[tipo] = df
-    return resultado
+    if falta:
+        with st.expander(
+            "Importar resposta do portal se a consulta estiver indisponível"
+        ):
+            faltantes = [
+                (m, tipo)
+                for m in range(1, total + 1)
+                for tipo in tcesp.TIPOS
+                if (m, tipo) not in partes
+            ]
+            m, tipo = st.selectbox(
+                "Consulta mensal",
+                faltantes,
+                format_func=lambda j: f"{j[1].capitalize()} • {j[0]:02d}/{p['ano']}",
+            )
+            url = f"{tcesp.BASE}/api/json/{tipo}/{slug}/{p['ano']}/{m}"
+            st.link_button("Abrir dados do mês no portal", url)
+            st.caption(
+                "Salve o JSON do link acima. Confirme o município e o exercício antes de importar. A resposta do portal pode omitir esses campos."
+            )
+            key = f"{slug}_{p['ano']}_{m}_{tipo}"
+            arq = st.file_uploader(
+                "Resposta do TCE-SP",
+                type=["json", "xml"],
+                key="resposta" + key,
+                max_upload_size=35,
+            )
+            if arq and st.button(
+                f"Importar {tipo} de {p['mun_nome']} • {m:02d}/{p['ano']}"
+            ):
+                try:
+                    df = tcesp.decodificar(arq.getvalue(), tipo, p["ano"], m)
+                    if df.empty:
+                        raise ValueError()
+                except Exception:
+                    st.error("Confira o formato, o tipo e o mês do arquivo.")
+                else:
+                    t.setdefault("partes", {})[(m, tipo)] = df
+                    t.setdefault("status", {})[(m, tipo)] = (
+                        f"Importado • {len(df)} registros"
+                    )
+                    p["tcesp"] = tcesp.montar(t["partes"], t["status"], total)
+                    st.rerun()
+    if falta and st.button("Buscar meses pendentes no TCE-SP"):
+        with st.spinner("Consultando as competências pendentes…"):
+            p["tcesp"] = tcesp.consultar(slug, p["ano"], total, t)
+        st.rerun()
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -197,11 +233,14 @@ def gerar_excel_bytes(pack: dict) -> bytes:
             ("SICONFI_RREO", pack["df_rreo"]),
             ("SICONFI_RGF_Executivo", pack["df_rgf_e"]),
             ("SICONFI_RGF_Legislativo", pack["df_rgf_l"]),
+            ("Cobertura_TCE", tcesp.situacao(pack)),
             ("TCESP_Despesas", pack["tcesp"]["despesas"]),
             ("TCESP_Receitas", pack["tcesp"]["receitas"]),
         ):
             if not df.empty:
-                df.to_excel(writer, sheet_name=nome, index=False)
+                df.drop(columns=["centavos"], errors="ignore").to_excel(
+                    writer, sheet_name=nome, index=False
+                )
     buf.seek(0)
     return buf.getvalue()
 
@@ -464,22 +503,23 @@ def fontes(p, ctx):
                 st.dataframe(df, hide_index=True)
             except Exception:
                 st.error("Arquivo ilegível ou incompatível.")
-    with st.expander("Movimentos do TCE-SP e IPCA"):
-        if st.button("Consultar movimentos e IPCA"):
-            p["tcesp"] = buscar_tcesp_periodo(
-                MUNICIPIOS[p["mun_nome"]]["slug"], p["ano"], p["bimestre"] * 2
-            )
+    cobertura(p)
+    with st.expander("Movimentos do TCE-SP e IPCA", expanded=True):
+        if st.button("Consultar IPCA"):
             p["ipca"] = buscar_ipca_12m()
         if p.get("ipca") is not None:
             st.write(
                 "IPCA em 12 meses • última divulgação do BCB", numero(p["ipca"]) + "%"
             )
-        for key, df in p["tcesp"].items():
+        for tipo in tcesp.TIPOS:
+            df = p["tcesp"][tipo]
             if not df.empty:
-                st.write(key.capitalize())
-                st.dataframe(formatar_tabela_tce(df), hide_index=True)
-            elif "ipca" in p:
-                st.warning("Sem retorno de " + key)
+                st.write(tipo.capitalize())
+                meses = list(df.competencia.unique())
+                m = st.selectbox("Competência das " + tipo, meses, index=len(meses) - 1)
+                st.dataframe(
+                    formatar_tabela_tce(df[df.competencia == m]), hide_index=True
+                )
     with st.expander("Dados brutos • Siconfi"):
         for key in ("df_rreo", "df_rgf_e", "df_rgf_l"):
             if not p[key].empty:
@@ -554,6 +594,7 @@ def painel(p):
     st.caption(
         "RREO • Anexo 1 · Valores acumulados em reais. Traço indica ausência de informação."
     )
+    cobertura(p)
     st.subheader("Disponibilidade dos demonstrativos")
     rows = []
     for key, label, n in [
@@ -588,6 +629,8 @@ def visualizar(p, impressao):
         format_func=f.REL.get,
     )
     st.session_state.ultimo = k
+    if impressao:
+        acao = st.selectbox("Ação de impressão", ["Visualizar", "Gerar em PDF"])
     poder = "E"
     if k == "pessoal":
         poder = st.radio(
@@ -599,6 +642,7 @@ def visualizar(p, impressao):
         if not p["periodo"]:
             st.warning("Ainda não há período encerrado para o RGF selecionado.")
             return
+    escolha = None
     x = None
     if k in audesp.OPCOES or k == "aud":
         fontes = p.get("locais", {})
@@ -608,13 +652,17 @@ def visualizar(p, impressao):
             )
             return
         opcoes = ([] if k == "aud" else ["Siconfi • RREO"]) + list(fontes)
+        if k in ("rec", "des"):
+            tipo = "receitas" if k == "rec" else "despesas"
+            opcoes.insert(0 if not p["tcesp"][tipo].empty else 1, "TCE-SP")
         preferida = p.get("preferida")
         escolha = st.selectbox(
             "Fonte da execução",
             opcoes,
             index=opcoes.index(preferida) if preferida in opcoes else 0,
         )
-        p["preferida"] = escolha
+        if p.get("consultado") or escolha in fontes:
+            p["preferida"] = escolha
         x = fontes.get(escolha)
     if k == "fin" and not impressao and not x:
         with st.expander("Complementar saldo e demais fluxos financeiros"):
@@ -634,7 +682,11 @@ def visualizar(p, impressao):
                         p["caixa"] = vals
             if st.button("Retirar complemento"):
                 p.pop("caixa", None)
-    if x:
+    if escolha == "TCE-SP":
+        r = tcesp.relatorio(p, k)
+        if not r[2] or p["tcesp"][tipo].competencia.nunique() < 2 * p["bimestre"]:
+            cobertura(p)
+    elif x:
         r = comparativo(p, x) if k == "aud" else audesp.quadro(x, p["ano"], k)
         p = {**p, "local": x}
     else:
@@ -660,17 +712,11 @@ def visualizar(p, impressao):
                 else f"B{p['bimestre']}"
             )
             + (f"_M{x['mes']}_{x['origem'].split()[0]}_{x['tipo']}" if x else "")
+            + ("_TCESP" if escolha == "TCE-SP" else "")
             + f"_{k}.pdf"
         )
-        st.download_button(
-            "Baixar PDF para impressão",
-            imprimir(p, k, r),
-            file_name=nome,
-            mime="application/pdf",
-            type="primary",
-        )
-        st.caption("Formato A4 paisagem. Abra o PDF e use Ctrl+P para imprimir.")
-        original = None if x else arquivo(p, k, poder)
+        previa.opcoes(p, k, r, nome, acao)
+        original = None if x or escolha == "TCE-SP" else arquivo(p, k, poder)
         if original:
             st.download_button(
                 "Baixar anexo em Excel • modelo MDF 15",
@@ -680,6 +726,7 @@ def visualizar(p, impressao):
             st.caption(
                 "O Excel reúne o anexo de referência. Confira os campos vazios e a aba Conferir, se houver. O PDF individualiza o tema escolhido."
             )
+        return
     for title, df in blocos:
         st.markdown("**" + title + "**")
         view = df.copy()
@@ -781,6 +828,8 @@ def main():
     per = bim // (2 if freq == "Q" else 3)
     ctx = f"{ibge} / {ano} / B{bim} / {freq}{per}"
     if ss.get("ctx") != ctx:
+        ss.pop("arquivo_atual", None)
+        ss.pop("pdf_atual", None)
         ss.pop("pack", None)
         ss.ctx = ctx
     st.caption(
@@ -792,10 +841,12 @@ def main():
         )
     )
     if st.button(
-        "Consultar dados oficiais" if "pack" not in ss else "Atualizar consulta",
+        "Atualizar consulta"
+        if ss.get("pack", {}).get("consultado")
+        else "Consultar dados oficiais",
         type="primary",
     ):
-        with st.spinner("Consultando o Tesouro Nacional…"):
+        with st.spinner("Consultando TCE-SP, RREO e RGF…"):
             if "pack" in ss:
                 for poder in ("", "E", "L"):
                     if not poder or per:
@@ -806,15 +857,26 @@ def main():
                             poder,
                             freq if poder else "B",
                         )
-            novo = carregar(nome, ibge, ano, bim, freq, per)
-            for key in ("anexos", "caixa", "tcesp", "ipca", "locais", "preferida"):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                tarefa = pool.submit(
+                    tcesp.consultar, MUNICIPIOS[nome]["slug"], ano, bim * 2
+                )
+                novo = carregar(nome, ibge, ano, bim, freq, per)
+                novo["tcesp"] = tarefa.result()
+                novo["consultado"] = True
+            for key in ("anexos", "caixa", "ipca", "locais", "preferida"):
                 if key in ss.get("pack", {}):
                     novo[key] = ss.pack[key]
             ss.pack = novo
-    if "pack" not in ss and area == "Execução mensal":
+    if "pack" not in ss and area in (
+        "Execução mensal",
+        "Relatórios",
+        "Impressão",
+        "Fontes e importação",
+    ):
         ss.pack = carregar(nome, ibge, ano, bim, freq, per, False)
         ss.pack["avisos"] = [
-            "Siconfi ainda não consultado. Use Atualizar consulta para buscar RREO e RGF."
+            "Use Consultar dados oficiais para buscar TCE-SP, RREO e RGF."
         ]
     if "pack" not in ss:
         st.info("Confira a competência e consulte os dados oficiais para começar.")

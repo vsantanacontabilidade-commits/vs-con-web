@@ -94,6 +94,8 @@ def imprimir(p, k, rel):
         c.line(34, 42, w - 34, 42)
         c.setFont("Helvetica", 8)
         fonte = "Dados informados" if "Complemento" in nota else "STN / Siconfi"
+        if ref.startswith("TCE-SP"):
+            fonte = "Portal da Transparência Municipal / TCE-SP"
         if "local" in p:
             fonte = p["local"]["origem"] + (
                 " e STN / Siconfi"
