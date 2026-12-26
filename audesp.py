@@ -176,6 +176,14 @@ def recorte(x, saldos, inicio):
     return {**x, "inicio": inicio, "valores": valores}
 
 
+def com_mensal(x, saldos):
+    try:
+        mensal = recorte(x, saldos, x["mes"])["valores"]
+    except ValueError:
+        mensal = [None] * 4
+    return {**x, "mensal": mensal}
+
+
 def descricao(x):
     grupo = (" · " + x["grupo"]) if x.get("grupo") else ""
     return f"{x['origem']} · {x['tipo']}{grupo} · mês {x['mes']:02d}" + (
@@ -268,4 +276,12 @@ def quadro(x, ano, k, oficiais=None):
                 ),
             )
         ]
+    if blocos and k in ("rec", "des"):
+        mensal = x.get("mensal", x["valores"] if m == 1 else [None] * 4)
+        valores = mensal[:1] if k == "rec" else mensal[1:]
+        tabela = blocos[0][1]
+        tabela.rename(columns={"Valor (R$)": "Acumulado (R$)"}, inplace=True)
+        tabela[f"No mês • {m:02d}/{ano} (R$)"] = [num(v) for v in valores]
+        if m > 1 and any(v is None for v in valores):
+            nota += " Para apurar o mês, informe os saldos do mês de referência e do anterior para a mesma entidade."
     return descricao(x), nota, blocos

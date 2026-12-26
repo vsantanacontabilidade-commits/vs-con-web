@@ -440,6 +440,9 @@ st.markdown(
 )
 
 
+ABRANGENCIAS = ["Consolidado", *tcesp.CATEGORIAS, "Isolado por nome"]
+
+
 def tela_login() -> None:
     _, col, _ = st.columns([1, 1.5, 1])
     with col:
@@ -498,6 +501,20 @@ def tela_login() -> None:
                 "Informe a senha atual. Se a esqueceu, procure o responsável pelo sistema."
             )
         with st.form("troca_publica" if troca else "form_login", clear_on_submit=True):
+            if not troca:
+                municipio_inicial = st.selectbox(
+                    "Município",
+                    list(MUNICIPIOS),
+                    index=None,
+                    placeholder="Usar o município do cadastro",
+                    key="municipio_login",
+                )
+                orgao_inicial = st.selectbox(
+                    "Órgão público",
+                    ABRANGENCIAS,
+                    key="orgao_login",
+                    help="Preferência para os relatórios de execução. Se houver mais de um órgão, escolha o nome após consultar.",
+                )
             u = st.text_input("Usuário")
             p = st.text_input(
                 "Senha atual" if troca else "Senha", type="password", max_chars=256
@@ -534,6 +551,8 @@ def tela_login() -> None:
                 else:
                     st.session_state.clear()
                     st.session_state.ticket = resultado
+                    st.session_state.grupo_ativo = orgao_inicial
+                    st.session_state.mun_inicial = municipio_inicial
                     st.rerun()
 
 
@@ -597,7 +616,11 @@ def entrada_execucao(p, ctx):
         with st.form("manual" + ctx, clear_on_submit=True):
             m = p["mes"]
             grupo_manual = st.selectbox(
-                "Abrangência", ["Consolidado", *tcesp.CATEGORIAS]
+                "Abrangência",
+                ["Consolidado", *tcesp.CATEGORIAS],
+                index=ABRANGENCIAS.index(st.session_state.grupo_ativo)
+                if st.session_state.get("grupo_ativo") in tcesp.CATEGORIAS
+                else 0,
             )
             tipo = "Consolidado" if grupo_manual == "Consolidado" else "Isolado"
             ent = st.text_input(
@@ -1202,10 +1225,20 @@ def main():
     else:
         a, b = st.columns([2, 1])
     if admin:
-        nome = a.selectbox("Município", list(MUNICIPIOS))
+        cidades = list(MUNICIPIOS)
+        nome = a.selectbox(
+            "Município",
+            cidades,
+            index=cidades.index(ss.mun_inicial)
+            if ss.get("mun_inicial") in cidades
+            else 0,
+        )
     else:
         nome = user["municipio_nome"]
         a.text_input("Município", nome, disabled=True)
+        if ss.get("mun_inicial") and ss.mun_inicial != nome:
+            st.info("A consulta está limitada ao município autorizado no seu cadastro.")
+            ss.mun_inicial = nome
         if MUNICIPIOS.get(nome, {}).get("ibge") != user["municipio_ibge"]:
             st.error("Vínculo municipal inválido.")
             return
@@ -1253,13 +1286,16 @@ def main():
         )
         with st.expander(titulo, expanded=not selecionados()):
             entrada_execucao(p, f"{ibge}_{ano}_{m}_{fonte}")
-        p["locais"] = selecionados()
+        p["locais"] = {
+            label: audesp.com_mensal(x, locais.values())
+            for label, x in selecionados().items()
+        }
         if k in ("rec", "des") or (
             isinstance(k, tuple) and k and set(k) <= {"rec", "des"}
         ):
             inicio = st.number_input("Mês inicial", 1, 12, 1, key="inicio_saldos")
             st.caption(
-                "O mês de referência é o mês final. Informe sempre saldos desde janeiro. Para iniciar depois de janeiro, inclua também o saldo do mês anterior ao início."
+                "O mês de referência é o mês final. Informe sempre saldos desde janeiro. Para iniciar depois de janeiro, inclua também o saldo do mês anterior ao início. Para mostrar o movimento do mês final, inclua o saldo do mês anterior a ele."
             )
             if inicio > m:
                 st.error(
@@ -1294,9 +1330,11 @@ def main():
         )
         grupo = e.selectbox(
             "Abrangência",
-            ["Consolidado", *tcesp.CATEGORIAS, "Isolado por nome"],
+            ABRANGENCIAS,
+            index=ABRANGENCIAS.index(ss.get("grupo_ativo", "Consolidado")),
             key="ambito_exec",
         )
+        ss.grupo_ativo = grupo
         isolado = grupo != "Consolidado"
         if fim < inicio:
             st.error("O mês final deve ser igual ou posterior ao mês inicial.")
@@ -1304,7 +1342,7 @@ def main():
         ss.de_mes, ss.ate_mes = inicio, fim
         bim = (fim + 1) // 2
         st.caption(
-            f"Acumulado de {tcesp.MESES[inicio - 1]} a {tcesp.MESES[fim - 1]} de {ano}. Para um único mês, use o mesmo número nos dois campos."
+            f"Acumulado de {tcesp.MESES[inicio - 1]} a {tcesp.MESES[fim - 1]} de {ano}. A coluna No mês mostra {tcesp.MESES[fim - 1]}. Para o acumulado do ano, mantenha o mês inicial em 1."
         )
         if isolado:
             st.caption("Após a consulta, escolha o órgão nos registros do TCE-SP.")
@@ -1381,7 +1419,7 @@ def main():
     p.pop("orgao", None)
     p["locais"] = (
         {
-            label: x
+            label: audesp.com_mensal(x, locais.values())
             for label, x in locais.items()
             if x["mes"] == fim and x["tipo"] == "Consolidado"
         }

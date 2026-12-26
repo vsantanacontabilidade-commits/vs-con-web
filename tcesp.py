@@ -273,19 +273,45 @@ def relatorio(p, k):
         nota += "Inclui base CSV. "
     total = "Acumulado parcial" if ausentes else "Acumulado do período"
 
+    fim = f"{meses[-1]:02d}/{p['ano']}"
+    mensal = df.loc[df.competencia.eq(fim)]
+    col_mes = f"No mês • {fim} (R$)"
+    col_acum = total + " (R$)"
+    nota += "Traço indica falta de registro no mês. "
+
     def grupo(chave):
         a = df.groupby(chave, dropna=False, sort=False).centavos.sum()
+        m = (
+            mensal.groupby(chave, dropna=False, sort=False)
+            .centavos.sum()
+            .reindex(a.index)
+        )
+        rotulos = (
+            [f"{o} • {e}" for o, e in a.index]
+            if isinstance(chave, list)
+            else a.index.astype(str)
+        )
         return pd.DataFrame(
-            {"Especificação": a.index.astype(str), "Valor (R$)": a.values / 100}
+            {
+                "Especificação": rotulos,
+                col_acum: a.values / 100,
+                col_mes: m.values / 100,
+            }
         )
 
     if k == "rec":
         blocos = [
             (
-                total,
+                "Receita arrecadada",
                 pd.DataFrame(
-                    [["Receita arrecadada", int(df.centavos.sum()) / 100]],
-                    columns=["Especificação", "Valor (R$)"],
+                    [
+                        [
+                            "Receita arrecadada",
+                            int(df.centavos.sum()) / 100,
+                            None if mensal.empty else int(mensal.centavos.sum()) / 100,
+                        ]
+                    ],
+                    columns=["Especificação", col_acum, col_mes],
                 ),
             )
         ]
@@ -298,16 +324,6 @@ def relatorio(p, k):
         nota += "Os eventos mantêm o sinal informado. Não some empenhos, liquidações e pagamentos."
         blocos = [(total + " por evento", grupo("evento"))]
         if not isolado:
-            t = (
-                df.pivot_table(
-                    index="orgao", columns="evento", values="centavos", aggfunc="sum"
-                )
-                / 100
-            )
-            blocos.append(
-                (
-                    "Despesa acumulada por órgão e evento",
-                    t.rename_axis("Especificação").reset_index(),
-                )
-            )
+            por_orgao = grupo(["orgao", "evento"])
+            blocos.append(("Despesa por órgão e evento", por_orgao))
     return ref, nota, blocos

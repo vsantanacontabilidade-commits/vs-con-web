@@ -74,3 +74,32 @@ class Periodo(unittest.TestCase):
         self.assertEqual(tcesp.orgaos(self.p, "Câmara"), ["Câmara"])
         self.assertEqual(tcesp.orgaos(self.p, "Autarquias"), [])
         self.assertEqual(len(tcesp.orgaos(self.p)), 2)
+
+    def test_mensal_e_acumulado(self):
+        for k, acumulado in (("des", 48), ("rec", 37)):
+            t = tcesp.relatorio(self.p, k)[2][0][1]
+            self.assertIn("04/2026", t.columns[2])
+            self.assertEqual(list(t.iloc[0, 1:]), [acumulado, 16])
+        self.p.update(orgao="Prefeitura", fim=3)
+        t = tcesp.relatorio(self.p, "rec")[2][0][1]
+        self.assertTrue(pd.isna(t.iloc[0, 2]))
+        self.assertIn("parcial", t.columns[1])
+
+    def test_diferenca_mensal(self):
+        x = dict(
+            tipo="Isolado",
+            origem="Manual",
+            entidades="10",
+            valores=[140, 120, 90, 50],
+            mes=6,
+        )
+        anterior = dict(x, mes=5, valores=[110, 90, None, 50])
+        inicial = dict(x, mes=2, valores=[45, 40, 30, 20])
+        saldos = [anterior, inicial]
+        y = audesp.recorte(audesp.com_mensal(x, saldos), saldos, 3)
+        t = audesp.quadro(y, 2026, "rec")[2][0][1]
+        self.assertEqual(list(t.iloc[0, 1:]), [95, 30])
+        t = audesp.quadro(y, 2026, "des")[2][0][1]
+        self.assertEqual(list(t.iloc[0, 1:]), [80, 30])
+        self.assertTrue(pd.isna(t.iloc[1, 2]))
+        self.assertEqual(t.iloc[2, 2], 0)

@@ -199,6 +199,7 @@ def relatorio(p, k, poder="E"):
                 regex=True,
             )
             ref = "Siconfi • Consolidado municipal • RREO, Anexo 1"
+            nota += " O RREO informa o acumulado. Para ver também o mês, consulte o TCE-SP ou use saldos mensais do XML AUDESP ou da inclusão manual."
         t = tabela(base)
         if not t.empty and k.startswith("p"):
             ref = "Estudo gerencial • Base no RREO, Anexo 1"
