@@ -16,6 +16,7 @@ from defusedxml import ElementTree as ET
 
 import acesso as auth
 import audesp
+import dados_abertos as abertos
 import fiscal as f
 import mdf_pdf
 import previa
@@ -99,6 +100,155 @@ def formatar_tabela_tce(df: pd.DataFrame) -> pd.DataFrame:
             "ds_subalinea": "Subalínea",
         }
     )
+
+
+def conjuntos(p):
+    with st.expander("TCE-SP • Bases abertas em CSV ou ZIP"):
+        st.link_button("Abrir catálogo oficial", abertos.CATALOGO)
+        st.caption(
+            "Use dados com município, ano e mês. A importação preserva os meses já preenchidos. Para a base de despesas de todos os municípios, envie um recorte municipal com todos os registros dos meses desejados."
+        )
+        tipo = st.selectbox(
+            "Base aberta",
+            ["receitas", "despesas", "rcl"],
+            format_func={
+                "receitas": "Receitas",
+                "despesas": "Despesas",
+                "rcl": "Receita Corrente Líquida mensal",
+            }.get,
+        )
+        if tipo == "despesas":
+            st.info(
+                "O arquivo anual de todos os municípios ultrapassa o limite de envio de 75 MB. Use o recorte municipal ou consulte a API mensal."
+            )
+        arq = st.file_uploader(
+            "Arquivo municipal ou base em CSV ou ZIP",
+            type=["zip", "csv"],
+            max_upload_size=75,
+            key=f"base_{p['ibge']}_{p['ano']}_{p['bimestre']}_{tipo}",
+        )
+        importar = arq is not None and st.button("Importar base selecionada")
+        buscar = tipo != "despesas" and st.button(
+            "Buscar RCL mensal no TCE-SP"
+            if tipo == "rcl"
+            else f"Buscar receitas de {p['ano']} no TCE-SP"
+        )
+        if importar or buscar:
+            try:
+                with st.spinner("Filtrando município e competência…"):
+                    data = (
+                        arq.getvalue()
+                        if importar
+                        else abertos.baixar(
+                            "rcl_completo.zip"
+                            if tipo == "rcl"
+                            else f"receitas-{p['ano']}.zip"
+                        )
+                    )
+                    resultado = abertos.ler_base(data, tipo, p)
+                if tipo == "rcl":
+                    p["rcl_tce"] = resultado
+                    p["rcl_origem"] = (
+                        "CSV enviado pelo usuário"
+                        if importar
+                        else "TCE-SP • Base aberta"
+                    )
+                else:
+                    if importar:
+                        for chave, msg in resultado["status"].items():
+                            if chave not in p["tcesp"].get(
+                                "partes", {}
+                            ) and msg.startswith("CSV"):
+                                resultado["status"][chave] = "Importado • " + msg
+                    p["tcesp"] = resultado
+                    p["preferida"] = "TCE-SP"
+                st.success("Base carregada. Confira os valores em Relatórios.")
+            except requests.RequestException:
+                st.warning(
+                    "Arquivo indisponível no portal para esta consulta. Verifique o exercício no catálogo e tente importar o CSV."
+                )
+            except Exception as exc:
+                st.error(
+                    str(exc)
+                    if isinstance(exc, ValueError)
+                    and str(exc).startswith(
+                        (
+                            "Envie",
+                            "Cabeçalho",
+                            "Não há",
+                            "As competências",
+                            "Mais de uma",
+                            "Use um recorte",
+                        )
+                    )
+                    else "Arquivo incompatível. Confira o cabeçalho, o mês e os valores."
+                )
+        if "rcl_tce" in p:
+            st.caption(
+                "RCL mensal • "
+                + p["rcl_origem"]
+                + ". Confira a entrega dos balancetes de todos os órgãos."
+            )
+            st.dataframe(p["rcl_tce"], hide_index=True)
+        if p["tcesp"].get("partes") and not p.get("consultado"):
+            st.dataframe(tcesp.situacao(p), hide_index=True)
+        st.link_button("Dívida ativa • arquivos históricos do TCE-SP", abertos.CATALOGO)
+
+
+def comunidade(area, nome, ibge):
+    st.subheader("Transparência SP • Última competência publicada")
+    st.caption(
+        "Fonte comunitária baseada nos dados do TCE-SP. Os totais podem ter abrangência diferente do balancete municipal. Consulte a fonte oficial para conferência."
+    )
+    st.markdown(
+        "[Consultar metodologia e indicadores](https://transparenciasp.com.br/portal/)"
+    )
+    if st.button("Atualizar indicadores"):
+        abertos.cidades.clear()
+    try:
+        with st.spinner("Consultando o Transparência SP…"):
+            ano, m, vals = abertos.referencia(
+                abertos.cidades(), MUNICIPIOS[nome]["slug"]
+            )
+    except Exception:
+        st.warning(
+            "Não foi possível confirmar os dados desta cidade. Tente atualizar os indicadores ou escolha Consultas oficiais."
+        )
+        return
+    st.write(f"**{nome} • Janeiro a {tcesp.MESES[m - 1]} de {ano}**")
+    k = "aud"
+    if area != "Painel":
+        k = st.selectbox(
+            "Selecione o relatório",
+            ["aud", "rec", "des"],
+            format_func={
+                "aud": "Resumo da execução mensal",
+                "rec": "Execução da Receita",
+                "des": "Execução da Despesa",
+            }.get,
+        )
+    r = abertos.quadro(vals, k)
+    if not r[2]:
+        st.info("Indicadores indisponíveis para este relatório.")
+        return
+    p = dict(
+        ano=ano,
+        mun_nome=nome,
+        ibge=ibge,
+        independente=True,
+        local={"mes": m, "origem": "Transparência SP / transparenciasp.com.br"},
+    )
+    if area != "Impressão":
+        tabela = r[2][0][1].copy()
+        tabela["Valor (R$)"] = tabela["Valor (R$)"].map(numero)
+        st.dataframe(tabela, hide_index=True, width="stretch")
+        st.caption(r[1])
+    acao = (
+        st.selectbox("Ação de impressão", ["Visualizar", "Gerar em PDF"])
+        if area == "Impressão"
+        else "Consulta"
+    )
+    previa.opcoes(p, k, r, f"VS_{ibge}_{ano}_M{m:02d}_TransparenciaSP_{k}.pdf", acao)
 
 
 def cobertura(p):
@@ -235,6 +385,7 @@ def gerar_excel_bytes(pack: dict) -> bytes:
             ("SICONFI_RREO", pack["df_rreo"]),
             ("SICONFI_RGF_Executivo", pack["df_rgf_e"]),
             ("SICONFI_RGF_Legislativo", pack["df_rgf_l"]),
+            ("RCL_mensal", pack.get("rcl_tce", pd.DataFrame())),
             ("Cobertura_TCE", tcesp.situacao(pack)),
             ("TCESP_Despesas", pack["tcesp"]["despesas"]),
             ("TCESP_Receitas", pack["tcesp"]["receitas"]),
@@ -793,7 +944,17 @@ def visualizar(p, impressao):
             if st.button("Retirar complemento"):
                 p.pop("caixa", None)
     incompleto = False
-    if escolha == "TCE-SP":
+    if k == "rcl" and "rcl_tce" in p:
+        escolha = st.selectbox("Fonte da RCL", ["TCE-SP", "Siconfi • RREO"])
+    if k == "rcl" and escolha == "TCE-SP":
+        r = (
+            "TCE-SP • RCL mensal",
+            "Origem dos valores • "
+            + p["rcl_origem"]
+            + ". Meses disponíveis, sem somar competências. Confira a entrega dos balancetes de todos os órgãos.",
+            [("RCL mensal", p["rcl_tce"])],
+        )
+    elif escolha == "TCE-SP":
         r = tcesp.relatorio(p, k)
         incompleto = (
             not r[2] or p["tcesp"][tipo].competencia.nunique() < 2 * p["bimestre"]
@@ -1009,6 +1170,7 @@ def main():
         "XML AUDESP",
         "Inclusão manual",
         "Planilha de resultados",
+        "Transparência SP",
     ]
     origem = st.radio(
         "Origem dos dados",
@@ -1018,7 +1180,9 @@ def main():
     )
     ss.origem_ativa = origem
     independente = origem != origens[0]
-    if independente:
+    if origem == "Transparência SP":
+        a = st.container()
+    elif independente:
         a, b, c = st.columns([2, 1, 1.5])
     else:
         a, b, c, d = st.columns([2, 1, 1.7, 1.5])
@@ -1031,6 +1195,9 @@ def main():
             st.error("Vínculo municipal inválido.")
             return
     ibge = MUNICIPIOS[nome]["ibge"]
+    if origem == "Transparência SP":
+        comunidade(area, nome, ibge)
+        return
     ano = b.selectbox("Exercício", list(range(datetime.now().year, 2022, -1)))
     locais = ss.setdefault("movimentos", {}).setdefault((ibge, ano), {})
     if independente:
@@ -1116,7 +1283,24 @@ def main():
                 novo = carregar(nome, ibge, ano, bim, freq, per)
                 novo["tcesp"] = tarefa.result()
                 novo["consultado"] = True
-            for key in ("anexos", "caixa", "ipca", "locais", "preferida"):
+            anterior = ss.get("pack", {}).get("tcesp", {})
+            partes = novo["tcesp"]["partes"]
+            status = novo["tcesp"]["status"]
+            for chave, df in anterior.get("partes", {}).items():
+                msg = anterior["status"].get(chave, "")
+                if chave not in partes and msg.startswith(("Importado", "CSV")):
+                    partes[chave] = df
+                    status[chave] = msg
+            novo["tcesp"] = tcesp.montar(partes, status, bim * 2)
+            for key in (
+                "rcl_tce",
+                "rcl_origem",
+                "anexos",
+                "caixa",
+                "ipca",
+                "locais",
+                "preferida",
+            ):
                 if key in ss.get("pack", {}):
                     novo[key] = ss.pack[key]
             ss.pack = novo
@@ -1136,6 +1320,7 @@ def main():
             st.info(
                 "Consulte os dados oficiais ou escolha XML AUDESP ou Inclusão manual em Origem dos dados."
             )
+        conjuntos(p)
         fontes(p, ctx)
     else:
         visualizar(p, area == "Impressão")

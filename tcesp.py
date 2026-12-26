@@ -199,6 +199,13 @@ def relatorio(p, k):
     ):
         nota += " Inclui arquivos importados pelo usuário. "
 
+    if any(
+        "CSV" in msg
+        for (_, t), msg in p["tcesp"].get("status", {}).items()
+        if t == tipo
+    ):
+        nota += " Inclui registros de base CSV. "
+
     def grupo(chave):
         a = df.groupby(chave, dropna=False, sort=False).centavos.sum()
         return pd.DataFrame(
