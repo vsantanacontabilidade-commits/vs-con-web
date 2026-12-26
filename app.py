@@ -773,3 +773,13 @@ def main() -> None:
         return
 
     if area_lateral == "Alterar Senha":
+        with st.form("form_senha_ext"):
+            s1 = st.text_input("Nova senha", type="password")
+            s2 = st.text_input("Confirmar nova senha", type="password")
+            if st.form_submit_button("Salvar nova senha", type="primary"):
+                if len(s1) >= 6 and s1 == s2:
+                    alterar_senha(user["id"], s1)
+                    st.success("Senha atualizada com sucesso.")
+                else:
+                    st.error("As senhas devem coincidir e ter no mínimo 6 caracteres.")
+        return
