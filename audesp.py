@@ -49,7 +49,7 @@ def manual(txt):
         ) from None
 
 
-def ler(data, municipio, ano, bim):
+def ler(data, municipio, ano, bim=None, *, competencia=None):
     if len(data) > 20_000_000:
         raise ValueError("Limite de 20 MB por balancete.")
     try:
@@ -79,7 +79,11 @@ def ler(data, municipio, ano, bim):
     ) != str(ano):
         raise ValueError("Município ou exercício diferente da seleção.")
     mes = campo(d, "MesExercicio")
-    if not mes.isdecimal() or int(mes) not in (2 * bim - 1, 2 * bim):
+    if not mes.isdecimal() or not 1 <= int(mes) <= 12:
+        raise ValueError("Mês inválido no balancete.")
+    if competencia is not None and int(mes) != competencia:
+        raise ValueError(f"O XML é do mês {int(mes):02d}. Confira o mês selecionado.")
+    if bim is not None and int(mes) not in (2 * bim - 1, 2 * bim):
         raise ValueError("Selecione o bimestre que contém o mês do arquivo.")
     org = d.findtext("Entidade", "").strip()
     saldos = {}
@@ -189,8 +193,7 @@ def quadro(x, ano, k, oficiais=None):
         cols = ["Especificação", x["origem"]]
         if oficiais is not None:
             cols += ["RREO • Anexo 1", "Diferença vs. RREO"]
-        else:
-            nota += " Comparação restrita ao consolidado municipal no fechamento do bimestre."
+
         return (
             descricao(x),
             nota,

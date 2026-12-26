@@ -53,6 +53,9 @@ def mes(c, p, k):
 
 def imprimir(p, k, rel):
     ref, nota, blocos = rel
+    titulo_relatorio = (
+        "Resumo da execução mensal" if k == "aud" and p.get("independente") else REL[k]
+    )
     if not blocos:
         raise ValueError("Sem dados")
     buf = io.BytesIO()
@@ -64,7 +67,7 @@ def imprimir(p, k, rel):
         rightMargin=28,
         topMargin=105,
         bottomMargin=54,
-        title=REL[k],
+        title=titulo_relatorio,
         author="VS Santana Contabilidade",
     )
     azul = "#123353"
@@ -83,7 +86,7 @@ def imprimir(p, k, rel):
             w - 34, h - 28, p["mun_nome"] + " - SP   |   IBGE " + p["ibge"]
         )
         c.setFont("Helvetica-Bold", 17)
-        c.drawString(122, h - 54, REL[k])
+        c.drawString(122, h - 54, titulo_relatorio)
         c.setFont("Helvetica", 10)
         c.drawRightString(w - 34, h - 53, periodo(p, k))
         c.drawString(122, h - 73, ref)

@@ -54,3 +54,19 @@ class Teste(unittest.TestCase):
         self.assertEqual(audesp.manual("0"), 0)
         self.assertIsNone(audesp.manual(" "))
         self.assertRaises(ValueError, audesp.manual, "incerto")
+
+    def test_mensal_sem_demonstrativos(self):
+        x = audesp.ler(exemplo(), "6157", 2026, competencia=10)
+        with self.assertRaises(ValueError):
+            audesp.ler(exemplo(), "6157", 2026, competencia=9)
+        p = dict(
+            local=x,
+            ano=2026,
+            mun_nome="Araçoiaba da Serra",
+            ibge="3502903",
+            independente=True,
+        )
+        for k in [*audesp.OPCOES, "aud"]:
+            r = audesp.quadro(x, 2026, k)
+            self.assertNotIn("RREO", str(r))
+            self.assertTrue(imprimir(p, k, r).startswith(b"%PDF"))

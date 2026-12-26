@@ -419,14 +419,11 @@ def carregar(nome, ibge, ano, bim, freq, per, consultar=True):
 
 
 def entrada_execucao(p, ctx):
-    st.subheader("Execução orçamentária")
+    fontes = p["locais"]
     st.caption(
-        "Importe o balancete por conta contábil ou informe os valores acumulados desde janeiro. Cada inclusão substitui somente a mesma competência e origem nesta sessão."
+        "Os saldos são acumulados desde janeiro. Uma nova inclusão da mesma origem, competência e abrangência substitui a anterior nesta sessão."
     )
-    fontes = p.setdefault("locais", {})
-    m1 = p["bimestre"] * 2 - 1
-    arquivo_xml, digitacao = st.tabs(["XML do AUDESP", "Inclusão manual"])
-    with arquivo_xml:
+    if p["origem"] == "XML AUDESP":
         st.write(
             "Use o arquivo BalanceteContabilGeral enviado ao TCE-SP. Confira os saldos antes de utilizá-los."
         )
@@ -442,7 +439,7 @@ def entrada_execucao(p, ctx):
                     arq.getvalue(),
                     MUNICIPIOS[p["mun_nome"]]["audesp"],
                     p["ano"],
-                    p["bimestre"],
+                    competencia=p["mes"],
                 )
                 fontes[audesp.descricao(x)] = x
                 st.success("Balancete incluído. Confira as contas abaixo.")
@@ -451,11 +448,10 @@ def entrada_execucao(p, ctx):
         st.caption(
             "Leitura em validação. Receita líquida exige os saldos 6212 e 6213. Empenhos usam 62213, liquidações usam 6221303 e 6221304, pagamentos usam 6221304. Contas ausentes ficam sem valor."
         )
-    with digitacao:
+    else:
         with st.form("manual" + ctx, clear_on_submit=True):
-            col1, col2 = st.columns(2)
-            m = col1.selectbox("Mês de referência", [m1, m1 + 1], index=1)
-            tipo = col2.selectbox("Abrangência", ["Consolidado", "Isolado"])
+            m = p["mes"]
+            tipo = st.selectbox("Abrangência", ["Consolidado", "Isolado"])
             ent = st.text_input(
                 "Código da entidade • obrigatório para isolado", max_chars=10
             ).strip()
@@ -489,10 +485,32 @@ def entrada_execucao(p, ctx):
                 except ValueError as exc:
                     st.error(str(exc))
     for idx, (label, x) in enumerate(list(fontes.items())):
+        if x["mes"] != p["mes"] or x["origem"] != p["origem"]:
+            continue
         with st.expander(label, expanded=True):
-            st.dataframe(comparativo(p, x)[2][0][1], hide_index=True)
+            resumo = audesp.quadro(x, p["ano"], "aud")[2][0][1]
+            st.dataframe(resumo, hide_index=True)
+            buf = io.BytesIO()
+            with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+                resumo.to_excel(writer, sheet_name="Execução", index=False, startrow=3)
+                ws = writer.sheets["Execução"]
+                ws["A1"] = f"{p['mun_nome']} • {p['mes']:02d}/{p['ano']}"
+                ws["A2"] = label
+                ws.column_dimensions["A"].width = 52
+                ws.column_dimensions["B"].width = 24
+                marcar_planilha(ws, "D1")
+                if "contas" in x:
+                    x["contas"].to_excel(writer, sheet_name="Contas", index=False)
+            st.download_button(
+                "Exportar saldos em Excel",
+                buf.getvalue(),
+                file_name=f"VS_{p['ibge']}_{p['ano']}_M{p['mes']:02d}_{x['tipo']}_{idx + 1}.xlsx",
+                key=f"excel{ctx}_{idx}",
+                on_click="ignore",
+            )
             if "contas" in x:
-                st.dataframe(x["contas"], hide_index=True)
+                with st.expander("Conferir contas contábeis"):
+                    st.dataframe(x["contas"], hide_index=True)
             if st.button("Remover dados", key="remover" + ctx + str(idx)):
                 del fontes[label]
                 st.rerun()
@@ -500,7 +518,11 @@ def entrada_execucao(p, ctx):
 
 def comparativo(p, x):
     of = None
-    if x["mes"] == p["bimestre"] * 2 and x["tipo"] == "Consolidado":
+    if (
+        not p["df_rreo"].empty
+        and x["mes"] == p["bimestre"] * 2
+        and x["tipo"] == "Consolidado"
+    ):
         a = f.anexo(p["df_rreo"], 1)
         r, e, pg = f.conta(a)
         of = [r, e, f.liquidada(a), pg]
@@ -508,13 +530,13 @@ def comparativo(p, x):
 
 
 def fontes(p, ctx):
-    st.subheader("Fontes e importação")
+    st.subheader("Complementos e exportação")
     st.caption(
         "Os arquivos ficam nesta sessão e nesta competência. Salve uma cópia antes de trocar de município ou encerrar a sessão."
     )
     if p["ano"] == 2026:
         with st.expander(
-            "Complementar saúde, MDE, Fundeb e ETI • MDF 15", expanded=True
+            "Complementar saúde, MDE, Fundeb e ETI • MDF 15", expanded=False
         ):
             st.write(
                 "Baixe a planilha da competência, transcreva os valores publicados pelo município nas células azuis e importe o arquivo. Deixe os campos desconhecidos em branco."
@@ -567,8 +589,7 @@ def fontes(p, ctx):
                 st.dataframe(df, hide_index=True)
             except Exception:
                 st.error("Arquivo ilegível ou incompatível.")
-    cobertura(p)
-    with st.expander("Movimentos do TCE-SP e IPCA", expanded=True):
+    with st.expander("Movimentos do TCE-SP e IPCA", expanded=False):
         if st.button("Consultar IPCA"):
             p["ipca"] = buscar_ipca_12m()
         if p.get("ipca") is not None:
@@ -618,10 +639,12 @@ def fontes(p, ctx):
 
 
 def painel(p):
-    if p.get("locais"):
-        st.subheader("Execução mensal")
+    if p.get("locais") and not p["df_rreo"].empty:
+        st.subheader("Conferência com o RREO")
         escolhida = st.selectbox("Dados incluídos", list(p["locais"]))
         st.dataframe(comparativo(p, p["locais"][escolhida])[2][0][1], hide_index=True)
+    if not p.get("consultado"):
+        return
     st.subheader("Visão geral • Siconfi")
     a = f.anexo(p["df_rreo"], 1)
     rec, des, pag = f.conta(a)
@@ -685,12 +708,19 @@ def painel(p):
 
 def visualizar(p, impressao):
     st.subheader("Impressão individual" if impressao else "Relatórios")
-    keys = list(f.REL)
+    independente = p.get("independente", False)
+    opcoes = (
+        {**{k: f.REL[k] for k in audesp.OPCOES}, "aud": "Resumo da execução mensal"}
+        if independente
+        else f.REL
+    )
+    keys = list(opcoes)
+    ultimo = st.session_state.get("ultimo", "rec")
     k = st.selectbox(
         "Selecione o relatório",
         keys,
-        index=keys.index(st.session_state.get("ultimo", "rec")),
-        format_func=f.REL.get,
+        index=keys.index(ultimo) if ultimo in keys else 0,
+        format_func=opcoes.get,
     )
     st.session_state.ultimo = k
     if impressao:
@@ -708,11 +738,25 @@ def visualizar(p, impressao):
             return
     escolha = None
     x = None
-    if k in audesp.OPCOES or k == "aud":
+    if independente:
+        fontes = p["locais"]
+        if not fontes:
+            st.info("No Painel, importe o XML ou inclua os valores do mês selecionado.")
+            return
+        opcoes_locais = list(fontes)
+        padrao = p.get("selecao")
+        escolha = st.selectbox(
+            "Balancete ou lançamento",
+            opcoes_locais,
+            index=opcoes_locais.index(padrao) if padrao in fontes else 0,
+        )
+        st.session_state["saldo_escolhido"] = escolha
+        x = fontes[escolha]
+    elif k in audesp.OPCOES or k == "aud":
         fontes = p.get("locais", {})
         if k == "aud" and not fontes:
             st.info(
-                "Em Execução mensal, importe um XML ou inclua os valores manualmente."
+                "No Painel, selecione XML AUDESP ou Inclusão manual e informe os saldos."
             )
             return
         opcoes = ([] if k == "aud" else ["Siconfi • RREO"]) + list(fontes)
@@ -761,22 +805,31 @@ def visualizar(p, impressao):
                 escolha = "Siconfi • RREO"
                 r = alternativo
     elif x:
-        r = comparativo(p, x) if k == "aud" else audesp.quadro(x, p["ano"], k)
+        r = (
+            comparativo(p, x)
+            if k == "aud" and not independente
+            else audesp.quadro(x, p["ano"], k)
+        )
         p = {**p, "local": x}
     else:
         r = f.relatorio(p, k, poder)
     ref, nota, blocos = r
     if not blocos:
+        if independente:
+            st.warning(
+                "O balancete selecionado não contém os saldos necessários para este relatório."
+            )
+            return
         if incompleto:
             cobertura(p)
         st.warning(
-            "Sem dados suficientes para este relatório. Confira a competência ou inclua os valores em Execução mensal."
+            "Sem dados suficientes para este relatório. Confira a competência ou inclua os valores no Painel."
             if k in ("rec", "des")
             else "Sem dados suficientes para este relatório."
         )
         if k in ("educ", "eti", "saude", "fundeb") and p["ano"] == 2026:
             st.info(
-                "Em Fontes e importação, complete o Anexo "
+                "No Painel, complete o Anexo "
                 + ("12" if k == "saude" else "8")
                 + " do RREO."
             )
@@ -788,6 +841,8 @@ def visualizar(p, impressao):
         + (
             f"{p['freq']}{p['periodo']}_{poder}"
             if k == "pessoal"
+            else "Mensal"
+            if independente
             else f"B{p['bimestre']}"
         )
         + (f"_M{x['mes']}_{x['origem'].split()[0]}_{x['tipo']}" if x else "")
@@ -864,10 +919,8 @@ def main():
             "Navegação",
             [
                 "Painel",
-                "Execução mensal",
                 "Relatórios",
                 "Impressão",
-                "Fontes e importação",
             ]
             + (["Administração"] if admin else [])
             + ["Alterar senha"],
@@ -879,7 +932,7 @@ def main():
     st.markdown(
         '<div class="vs-cabecalho">'
         + LOGO_HTML
-        + '<div style="flex:1"><h1>VS Con</h1><p>Gestão fiscal municipal</p></div><div class="vs-tag-topo">RREO &nbsp; / &nbsp; RGF</div></div>',
+        + '<div style="flex:1"><h1>VS Con</h1><p>Gestão fiscal municipal</p></div><div class="vs-tag-topo">VS Santana</div></div>',
         unsafe_allow_html=True,
     )
     if area == "Administração" and admin:
@@ -890,7 +943,19 @@ def main():
         st.subheader(area)
         auth.senha(user)
         return
-    a, b, c, d = st.columns([2, 1, 1.7, 1.5])
+    origens = ["Consultas oficiais", "XML AUDESP", "Inclusão manual"]
+    origem = st.radio(
+        "Origem dos dados",
+        origens,
+        index=origens.index(ss.get("origem_ativa", origens[0])),
+        horizontal=True,
+    )
+    ss.origem_ativa = origem
+    independente = origem != origens[0]
+    if independente:
+        a, b, c = st.columns([2, 1, 1.5])
+    else:
+        a, b, c, d = st.columns([2, 1, 1.7, 1.5])
     if admin:
         nome = a.selectbox("Município", list(MUNICIPIOS))
     else:
@@ -901,6 +966,40 @@ def main():
             return
     ibge = MUNICIPIOS[nome]["ibge"]
     ano = b.selectbox("Exercício", list(range(datetime.now().year, 2022, -1)))
+    locais = ss.setdefault("movimentos", {}).setdefault((ibge, ano), {})
+    if independente:
+        fonte = "XML AUDESP" if origem == "XML AUDESP" else "Manual"
+        m = c.selectbox(
+            "Mês de referência",
+            list(range(1, 13)),
+            index=ss.get("mes_ativo", datetime.now().month) - 1,
+            format_func=lambda m: tcesp.MESES[m - 1].capitalize(),
+        )
+        ss.mes_ativo = m
+        p = dict(
+            ibge=ibge,
+            mun_nome=nome,
+            ano=ano,
+            mes=m,
+            origem=fonte,
+            independente=True,
+            selecao=ss.get("saldo_escolhido"),
+            locais=locais,
+        )
+        if area == "Painel":
+            st.subheader("Execução orçamentária")
+            entrada_execucao(p, f"{ibge}_{ano}_{m}_{fonte}")
+            st.caption(
+                "Use Relatórios ou Impressão para consultar o mês. Os dados importados ficam disponíveis somente nesta sessão."
+            )
+        else:
+            p["locais"] = {
+                label: x
+                for label, x in locais.items()
+                if x["mes"] == m and x["origem"] == fonte
+            }
+            visualizar(p, area == "Impressão")
+        return
     bim = c.selectbox(
         "RREO", list(BIMESTRES_LABEL), index=4, format_func=BIMESTRES_LABEL.get
     )
@@ -953,27 +1052,21 @@ def main():
                     novo[key] = ss.pack[key]
             ss.pack = novo
             st.rerun()
-    if "pack" not in ss and area in (
-        "Execução mensal",
-        "Relatórios",
-        "Impressão",
-        "Fontes e importação",
-    ):
-        ss.pack = carregar(nome, ibge, ano, bim, freq, per, False)
-        ss.pack["avisos"] = [
-            "Use Consultar dados oficiais para buscar TCE-SP, RREO e RGF."
-        ]
     if "pack" not in ss:
-        st.info("Confira a competência e consulte os dados oficiais para começar.")
-        return
+        ss.pack = carregar(nome, ibge, ano, bim, freq, per, False)
     p = ss.pack
+    p["locais"] = {
+        label: x for label, x in locais.items() if x["mes"] in (2 * bim - 1, 2 * bim)
+    }
     for msg in p["avisos"]:
         st.warning(msg)
-    if area == "Execução mensal":
-        entrada_execucao(p, ctx)
-    elif area == "Painel":
-        painel(p)
-    elif area == "Fontes e importação":
+    if area == "Painel":
+        if p.get("consultado") or p["locais"]:
+            painel(p)
+        else:
+            st.info(
+                "Consulte os dados oficiais ou escolha XML AUDESP ou Inclusão manual em Origem dos dados."
+            )
         fontes(p, ctx)
     else:
         visualizar(p, area == "Impressão")
