@@ -939,4 +939,5 @@ def main() -> None:
         else:
             mun_nome = user["municipio_nome"]
             mun_ibge = user["municipio_ibge"]
-mun_slug = next((v["slug"] for v in MUNICIPIOS.values() if v["ibge"] == mun_ibge), "")
+if __name__ == "__main__":
+    main()
