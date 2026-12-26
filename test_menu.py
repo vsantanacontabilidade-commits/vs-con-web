@@ -30,7 +30,10 @@ class Menu(unittest.TestCase):
             at.text_input[0].input("admin")
             at.text_input[1].input(os.environ["VS_ADMIN_PASSWORD"])
             at.button[0].click().run()
-            at.sidebar.radio[0].set_value("Relatórios").run()
+            self.assertEqual(at.sidebar.radio[0].value, "Relatórios")
+            self.assertNotIn("Painel", at.sidebar.radio[0].options)
+            self.assertFalse(at.exception)
+            self.assertIn("Importar e exportar dados", [e.label for e in at.expander])
             for k, especificos in [
                 ("rreo", {"Bimestre"}),
                 ("rgf", {"Período", "Poder"}),

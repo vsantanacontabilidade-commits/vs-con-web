@@ -26,6 +26,7 @@ REL = {
     "saude": "Aplicação em Saúde",
     "orc": "Resultado da Execução Orçamentária",
     "aud": "Execução mensal e conferência com o RREO",
+    "resumo": "Resumo da execução orçamentária",
     "rreo": "RREO • Relatório Resumido da Execução Orçamentária",
     "rgf": "RGF • Relatório de Gestão Fiscal",
 }
@@ -166,7 +167,25 @@ def relatorio(p, k, poder="E"):
     def painel(title, rows):
         add(title, pd.DataFrame(rows, columns=["Especificação", "Até o bimestre (R$)"]))
 
-    if k in ("rec", "des", "prec", "pdes"):
+    if k == "resumo":
+        liq = liquidada(a)
+        painel(
+            "Execução acumulada",
+            [
+                ("Receita realizada", rec),
+                ("Despesa empenhada", des),
+                ("Despesa liquidada", liq),
+                ("Despesa paga", pag),
+                ("Resultado orçamentário", calc(rec, des if b == 6 else liq)),
+                ("Fluxo financeiro orçamentário", calc(rec, pag)),
+            ],
+        )
+        nota += (
+            " Resultado sobre despesa "
+            + ("empenhada." if b == 6 else "liquidada.")
+            + " Fluxo financeiro sobre despesa paga."
+        )
+    elif k in ("rec", "des", "prec", "pdes"):
         receita = k.endswith("rec")
         mask = a.coluna.str.contains(
             r"^(?:PREVISÃO|No Bimestre|Até o Bimestre|%|SALDO \(a)", case=False
@@ -309,7 +328,7 @@ def relatorio(p, k, poder="E"):
                 tabela(f[f.conta.str.contains(termo, case=False)]),
             )
             ref = "RREO • Anexo 14 • Demonstrativo simplificado"
-            nota = f"Síntese publicada. Para o detalhamento do Anexo {n}, importe os dados no Painel."
+            nota = f"Síntese publicada. Para o detalhamento do Anexo {n}, use Relatórios → Importar e exportar dados."
     elif k == "pessoal":
         ref = "RGF • Anexo 1 • " + ("Executivo" if poder == "E" else "Legislativo")
         f = anexo(p["df_rgf_" + poder.lower()], 1)

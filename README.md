@@ -20,18 +20,18 @@ Em **Alterar senha**, informe usuário, senha atual e a nova senha duas vezes. S
 
 ## Planilha de resultados
 
-Em **Painel → Origem dos dados → Planilha de resultados**, selecione município, exercício e mês. Recalcule e salve o XLSX antes de importar. O sistema procura a aba do município com o quadro mensal de quatro cenários, no leiaute de outubro. Ele lê os saldos salvos no arquivo e confere a liquidez. As projeções e premissas vêm da planilha. O quadro gerencial em A3 pode ser visualizado, impresso ou baixado em PDF. As demais abas não compõem o PDF. A planilha do cliente não integra este repositório.
+Em **Relatórios → Origem dos dados → Planilha de resultados**, selecione município, exercício e mês. Recalcule e salve o XLSX antes de importar. O sistema procura a aba do município com o quadro mensal de quatro cenários, no leiaute de outubro. Ele lê os saldos salvos no arquivo e confere a liquidez. As projeções e premissas vêm da planilha. O quadro gerencial em A3 pode ser visualizado, impresso ou baixado em PDF. As demais abas não compõem o PDF. A planilha do cliente não integra este repositório.
 
 ## Consultas e impressão
 
-Escolha município e exercício. Em **Relatórios** ou **Impressão**, selecione o relatório desejado. Use **Alterar período** para ajustar o intervalo da consulta geral. O painel usa o último mês de cada bimestre como encerramento do intervalo.
+O sistema abre em **Relatórios**. Para ver os principais saldos em uma tabela, escolha **Resumo da execução orçamentária**. Escolha município e exercício. Em **Relatórios** ou **Impressão**, selecione o relatório desejado. Use **Alterar período** para ajustar o intervalo da consulta geral. A consulta usa o último mês de cada bimestre como encerramento do intervalo.
 
 - **RREO • Relatório Resumido da Execução Orçamentária** solicita o bimestre.
 - **RGF • Relatório de Gestão Fiscal** solicita o quadrimestre ou semestre e o Poder. **Despesa com Pessoal** usa esses mesmos parâmetros.
 - Após consultar o RREO ou o RGF, escolha todos os anexos disponíveis ou apenas um. A cópia em PDF reúne os dados retornados pelo Siconfi. Os modelos municipais do MDF continuam nos relatórios individuais.
 - A consulta geral não requisita o RGF. Para exportar a declaração do RGF em Excel, abra **Dados da declaração** no relatório correspondente.
 
-Em **Consultar dados oficiais**, o sistema busca receitas e despesas mensais no Portal da Transparência Municipal do TCE-SP até o fim do bimestre. Em **Relatórios**, selecione **Execução da Receita** ou **Execução da Despesa** e escolha **TCE-SP** em **Fonte da execução**. Confira os meses recebidos em **Painel**. Use **Buscar meses pendentes no TCE-SP** para completar uma consulta parcial. Ao importar um retorno do portal, confira o município e o exercício. As fontes permanecem separadas para evitar duplicidade.
+Em **Consultar dados oficiais**, o sistema busca receitas e despesas mensais no Portal da Transparência Municipal do TCE-SP até o fim do bimestre. Em **Relatórios**, selecione **Execução da Receita** ou **Execução da Despesa** e escolha **TCE-SP** em **Fonte da execução**. Confira os meses recebidos em **Relatórios → Conferir meses recebidos do TCE-SP**. Use **Buscar meses pendentes no TCE-SP** para completar uma consulta parcial. Ao importar um retorno do portal, confira o município e o exercício. As fontes permanecem separadas para evitar duplicidade.
 
 Em **Relatórios**, as tabelas e os botões **Imprimir** e **Gerar e baixar PDF** aparecem antes do diagnóstico de cobertura. Se a fonte selecionada for TCE-SP e não houver registros para o tema, o sistema exibe o RREO disponível para o mesmo período, com aviso e identificação da fonte no PDF. Em consulta parcial, apenas os registros recebidos do TCE-SP entram no relatório.
 
@@ -43,7 +43,7 @@ Em **Impressão**, escolha o relatório e a fonte aplicável. Em **Ação de imp
 | Projeções | Acumulado dividido pelos meses encerrados e multiplicado por 12. A projeção de despesa usa empenhos. A financeira usa pagamentos. A estimativa não considera sazonalidade. |
 | Fluxo financeiro | Receita realizada menos pagamentos do orçamento do exercício. O complemento opcional aceita saldo inicial e demais fluxos. Não apura superávit financeiro patrimonial. |
 | Primário e nominal | RREO 6. Resultados, metas e componentes divulgados. |
-| Saúde, educação e Fundeb | Síntese do RREO 14 quando disponível. Para detalhar 2026, use os modelos de entrada dos anexos 12 e 8 em **Painel**. |
+| Saúde, educação e Fundeb | Síntese do RREO 14 quando disponível. Para detalhar 2026, use os modelos de entrada dos anexos 12 e 8 em **Relatórios → Importar e exportar dados**. |
 | ETI | RREO 8, linha 15.2. Informe a linha publicada ou, para cálculo subsidiário, as linhas 6 e 12.2, inclusive RPNP sem caixa. A referência de 4% parte da linha 6. |
 | Pessoal | RGF 1 por Poder, com evolução mensal, RCL ajustada e limites declarados. |
 | RCL e restos a pagar | RREO 3 e 7. |
@@ -59,19 +59,19 @@ Os anexos complementares usam os modelos de entrada do próprio sistema. Transcr
 
 ## Execução mensal
 
-O **Painel** reúne a execução, a importação e as fontes de dados. Em **Origem dos dados**, escolha **XML AUDESP** ou **Inclusão manual**, selecione município, exercício e mês. O modo mensal não consulta o Siconfi ou o portal do TCE-SP. Para usar XML, selecione o arquivo e clique em **Validar e importar XML**. Confira os saldos e exporte para Excel antes de sair.
+A tela inicial **Relatórios** reúne a execução, a importação e as fontes de dados. Em **Origem dos dados**, escolha **XML AUDESP** ou **Inclusão manual**, selecione município, exercício e mês. O modo mensal não consulta o Siconfi ou o portal do TCE-SP. Para usar XML, selecione o arquivo e clique em **Validar e importar XML**. Confira os saldos e exporte para Excel antes de sair.
 
 Em **Relatórios** e **Impressão**, o modo mensal oferece execução da receita e da despesa, projeções de receita e despesa, resultado orçamentário, relatório e projeção financeira e resumo da execução mensal. Dados ausentes permanecem em branco ou com traço. Os demais temas dependem de detalhamento adicional e ficam em **Consultas oficiais**.
 
 - **Inclusão manual** recebe a receita realizada líquida e as despesas empenhadas, liquidadas e pagas, acumuladas desde janeiro. Selecione o mês, indique se o dado é isolado ou consolidado e deixe em branco os valores desconhecidos.
 - **XML do AUDESP** recebe o BalanceteContabilGeral por conta contábil. A leitura é experimental, com testes de estrutura e sem homologação do XSD de 2026. Não há acesso ao ambiente de remessa do TCE. Verifique o [leiaute do exercício](https://www.tce.sp.gov.br/audesp/documentacao/xsds-audesp-balancetes-2026) e o [plano de contas](https://www.tce.sp.gov.br/audesp/documentacao/plano-contas-2026).
 - A rotina confere o descritor, saldos e movimentos de cada conta relevante, exige códigos de nove posições e evita somar contas sintéticas com as analíticas. Usa o saldo credor menos o devedor de 6212 e 6213 para receita líquida, 62213 para empenhos, 6221303 mais 6221304 para liquidações e 6221304 para pagamentos. Sem os saldos sintéticos necessários, o indicador fica indisponível. Confira lançamentos de encerramento e diferenças de escopo.
-- Para comparar os saldos, alterne para **Consultas oficiais** e consulte o bimestre correspondente. A conferência com o Anexo 1 do RREO compara apenas o consolidado no mês final do bimestre. RREO e RGF continuam vindos do Siconfi. A importação não altera as declarações. Use **Painel** para exportar os saldos antes de mudar de contexto ou sair. A aplicação não arquiva as inclusões de forma permanente.
+- Para comparar os saldos, alterne para **Consultas oficiais** e consulte o bimestre correspondente. A conferência com o Anexo 1 do RREO compara apenas o consolidado no mês final do bimestre. RREO e RGF continuam vindos do Siconfi. A importação não altera as declarações. Use **Relatórios → Importar e exportar dados** para exportar os saldos antes de mudar de contexto ou sair. A aplicação não arquiva as inclusões de forma permanente.
 
 ## Outras fontes abertas
 
 Em **Origem dos dados → Transparência SP**, o sistema consulta a [API comunitária](https://transparenciasp.com.br/portal/api/cidades.php) e mostra a competência da própria cidade. A consulta usa o último acumulado publicado, com cache de uma hora. O botão de atualização renova a leitura. A fonte é independente dos XMLs e dos demonstrativos oficiais. O portal não fornece por essa rota os lançamentos individuais de cada mês. Os totais são apresentados sem somar os eventos.
 
-Em **Consultas oficiais → Painel → TCE-SP • Bases abertas em CSV ou ZIP**, consulte o [catálogo do Tribunal](https://transparencia.tce.sp.gov.br/conjunto-de-dados). A busca direta de receitas anuais e RCL depende da publicação e do leiaute do arquivo. A importação aceita CSV ou um ZIP com um CSV, de até 75 MB enviados. Para despesas, use um recorte completo por município e competência ou consulte a [API mensal](https://transparencia.tce.sp.gov.br/apis). O portal ainda indica 2014 a 2019 na documentação da API, embora haja respostas posteriores.
+Em **Relatórios → Consultas oficiais → Importar e exportar dados → TCE-SP • Bases abertas em CSV ou ZIP**, consulte o [catálogo do Tribunal](https://transparencia.tce.sp.gov.br/conjunto-de-dados). A busca direta de receitas anuais e RCL depende da publicação e do leiaute do arquivo. A importação aceita CSV ou um ZIP com um CSV, de até 75 MB enviados. Para despesas, use um recorte completo por município e competência ou consulte a [API mensal](https://transparencia.tce.sp.gov.br/apis). O portal ainda indica 2014 a 2019 na documentação da API, embora haja respostas posteriores.
 
 O CSV deve conter município, ano e mês. Receitas precisam ainda de órgão e vl_arrecadacao. Despesas exigem órgão, evento e vl_despesa. Para RCL use uma linha por competência com o campo rcl. A rotina reconhece variações desses cabeçalhos e filtra município e exercício. Meses já preenchidos não são somados novamente. A RCL mensal fica separada do Anexo 3 do RREO. A dívida ativa tem link para o catálogo, sem importação automática.
