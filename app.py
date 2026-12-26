@@ -1,7 +1,6 @@
 """
 VS Con Web — Sistema Fiscal e Contábil Online (TCE-SP)
-Com autenticação (login/senha), perfil Admin e gestão de usuários externos
-restritos aos seus respectivos municípios.
+Identidade visual VS Santana Contabilidade LTDA + Controle de acesso por município.
 """
 
 from __future__ import annotations
@@ -29,11 +28,16 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-DB_PATH = Path(__file__).resolve().parent / "vs_con.db"
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = BASE_DIR / "vs_con.db"
+LOGO_CANDIDATES = [
+    BASE_DIR / "Logo nova VS.JPG",
+    BASE_DIR / "logo.png",
+    BASE_DIR / "logo.jpg",
+]
 API_BASE_URL = "https://transparencia.tce.sp.gov.br/api/json"
-HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/2.0"}
+HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/2.1"}
 
-# Municípios pré-cadastrados (o Admin pode informar qualquer outro slug)
 MUNICIPIOS_SUGERIDOS = {
     "Capela do Alto": "capela-do-alto",
     "Araçoiaba da Serra": "aracoiaba-da-serra",
@@ -46,8 +50,15 @@ MUNICIPIOS_SUGERIDOS = {
 }
 
 
+def get_logo_path() -> Optional[Path]:
+    for p in LOGO_CANDIDATES:
+        if p.exists():
+            return p
+    return None
+
+
 # ---------------------------------------------------------------------------
-# Segurança (Hash PBKDF2 com Salt) & Banco de Dados SQLite
+# Segurança (PBKDF2-SHA256) & Banco de Dados SQLite
 # ---------------------------------------------------------------------------
 def hash_password(password: str, salt: Optional[str] = None) -> str:
     if salt is None:
@@ -61,8 +72,7 @@ def hash_password(password: str, salt: Optional[str] = None) -> str:
 def verify_password(password: str, stored_hash: str) -> bool:
     try:
         salt, _ = stored_hash.split("$", 1)
-        expected = hash_password(password, salt)
-        return hmac.compare_digest(expected, stored_hash)
+        return hmac.compare_digest(hash_password(password, salt), stored_hash)
     except Exception:
         return False
 
@@ -90,7 +100,6 @@ def init_db() -> None:
             )
             """
         )
-        # Cria administrador padrão caso não exista nenhum admin
         cur = conn.execute("SELECT COUNT(*) FROM usuarios WHERE perfil = 'admin'")
         if cur.fetchone()[0] == 0:
             conn.execute(
@@ -116,7 +125,7 @@ def autenticar(username: str, password: str) -> Optional[dict]:
 
 def listar_usuarios() -> pd.DataFrame:
     with get_conn() as conn:
-        df = pd.read_sql_query(
+        return pd.read_sql_query(
             """
             SELECT id, username AS Login, nome AS Nome, perfil AS Perfil,
                    municipio_nome AS Município, municipio_slug AS Slug,
@@ -127,7 +136,6 @@ def listar_usuarios() -> pd.DataFrame:
             """,
             conn,
         )
-    return df
 
 
 def criar_usuario_externo(
@@ -186,7 +194,9 @@ def _normalizar_moeda(serie: pd.Series) -> pd.Series:
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def consultar_tcesp_api(municipio_slug: str, exercicio: int, meses: tuple[int, ...]) -> dict[str, pd.DataFrame]:
+def consultar_tcesp_api(
+    municipio_slug: str, exercicio: int, meses: tuple[int, ...]
+) -> dict[str, pd.DataFrame]:
     resultado: dict[str, pd.DataFrame] = {}
     for tipo in ("despesas", "receitas"):
         partes = []
@@ -229,29 +239,31 @@ def format_brl(valor: float) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Estilo Institucional
+# Estilo Institucional VS Santana Contabilidade (Azul-Marinho da Logo)
 # ---------------------------------------------------------------------------
 st.markdown(
     """
     <style>
       .vs-header {
-        background: #064e3b;
+        background: linear-gradient(135deg, #1b365d 0%, #244775 100%);
         color: #ffffff;
-        padding: 16px 22px;
-        border-radius: 10px;
+        padding: 18px 24px;
+        border-radius: 12px;
         margin-bottom: 18px;
+        box-shadow: 0 2px 10px rgba(27, 54, 93, 0.15);
       }
       .vs-header h1 { margin: 0; font-size: 22px; font-weight: 700; color: #fff; }
-      .vs-header p { margin: 4px 0 0; font-size: 13px; color: #a7f3d0; }
+      .vs-header p { margin: 4px 0 0; font-size: 13px; color: #cbd5e1; }
       .vs-kpi {
         background: #ffffff;
         border: 1px solid #e2e8f0;
-        border-left: 4px solid #047857;
-        border-radius: 8px;
-        padding: 14px 16px;
+        border-left: 5px solid #1b365d;
+        border-radius: 10px;
+        padding: 16px 18px;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
       }
       .vs-kpi .label { font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: 600; }
-      .vs-kpi .val { font-size: 22px; font-weight: 700; color: #0f172a; margin-top: 4px; }
+      .vs-kpi .val { font-size: 22px; font-weight: 700; color: #1b365d; margin-top: 4px; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -262,13 +274,19 @@ st.markdown(
 # Tela de Login
 # ---------------------------------------------------------------------------
 def tela_login() -> None:
+    logo_path = get_logo_path()
     _, col, _ = st.columns([1, 1.2, 1])
     with col:
+        st.write("")
+        if logo_path:
+            c_l, c_m, c_r = st.columns([1, 2, 1])
+            with c_m:
+                st.image(str(logo_path), use_container_width=True)
         st.markdown(
             """
-            <div class="vs-header" style="text-align:center; margin-top: 40px;">
+            <div class="vs-header" style="text-align:center;">
               <h1>VS Con — Acesso Online</h1>
-              <p>Portal Fiscal e Contábil • Consulta Municipal (TCE-SP)</p>
+              <p>VS Santana Contabilidade LTDA • Portal Fiscal (TCE-SP)</p>
             </div>
             """,
             unsafe_allow_html=True,
@@ -296,6 +314,7 @@ def tela_login() -> None:
 # ---------------------------------------------------------------------------
 def main() -> None:
     init_db()
+    logo_path = get_logo_path()
 
     if "user" not in st.session_state:
         tela_login()
@@ -304,8 +323,9 @@ def main() -> None:
     user = st.session_state["user"]
     is_admin = user["perfil"] == "admin"
 
-    # Barra lateral
     with st.sidebar:
+        if logo_path:
+            st.image(str(logo_path), use_container_width=True)
         st.markdown(f"### 👤 {user['nome']}")
         st.caption(f"Perfil: **{'Administrador' if is_admin else 'Usuário Externo'}**")
         if not is_admin:
@@ -328,7 +348,6 @@ def main() -> None:
             del st.session_state["user"]
             st.rerun()
 
-    # Cabeçalho
     st.markdown(
         """
         <div class="vs-header">
@@ -339,9 +358,6 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    # -----------------------------------------------------------------------
-    # Página 1: Painel Fiscal
-    # -----------------------------------------------------------------------
     if menu == "📊 Painel Fiscal (TCE-SP)":
         col_f1, col_f2, col_f3 = st.columns([2, 1, 2])
         with col_f1:
@@ -370,8 +386,7 @@ def main() -> None:
                 format_func=lambda m: f"Mês {m:02d}",
             )
 
-        buscar = st.button("🔄 Consultar dados no TCE-SP", type="primary")
-        if buscar and meses_sel:
+        if st.button("🔄 Consultar dados no TCE-SP", type="primary") and meses_sel:
             with st.spinner(f"Consultando {mun_nome} ({exercicio}) no TCE-SP..."):
                 st.session_state["dados_tcesp"] = consultar_tcesp_api(
                     mun_slug, exercicio, tuple(sorted(meses_sel))
@@ -445,17 +460,21 @@ def main() -> None:
                 st.bar_chart(chart_df)
 
         with c_g2:
-            st.subheader("Despesas por Fonte de Recurso")
-            if not df_desp.empty and "ds_fonte_recurso" in df_desp.columns:
-                fontes_df = (
-                    df_desp.groupby("ds_fonte_recurso")["valor_num"]
+            st.subheader("Detalhamento de Despesas")
+            coluna_grupo = next(
+                (c for c in ("ds_fonte_recurso", "evento", "orgao") if c in df_desp.columns),
+                None,
+            )
+            if not df_desp.empty and coluna_grupo:
+                grupo_df = (
+                    df_desp.groupby(coluna_grupo)["valor_num"]
                     .sum()
                     .sort_values(ascending=False)
                     .head(8)
                 )
-                st.bar_chart(fontes_df)
+                st.bar_chart(grupo_df)
             else:
-                st.caption("Sem detalhamento por fonte neste retorno.")
+                st.caption("Sem agrupamento disponível neste retorno da API.")
 
         st.download_button(
             label="📥 Baixar Relatório Completo (.xlsx)",
@@ -476,9 +495,6 @@ def main() -> None:
             else:
                 st.info("Nenhuma receita retornada para o período.")
 
-    # -----------------------------------------------------------------------
-    # Página 2: Gestão de Usuários (Somente Admin)
-    # -----------------------------------------------------------------------
     elif menu == "👥 Gestão de Usuários" and is_admin:
         st.subheader("Criar novo usuário externo")
         with st.form("form_novo_usuario", clear_on_submit=True):
@@ -498,8 +514,7 @@ def main() -> None:
                 m_nome_custom = mun_escolhido
                 m_slug_custom = MUNICIPIOS_SUGERIDOS[mun_escolhido]
 
-            salvar = st.form_submit_button("Cadastrar usuário externo", type="primary")
-            if salvar:
+            if st.form_submit_button("Cadastrar usuário externo", type="primary"):
                 ok, msg = criar_usuario_externo(
                     novo_login, novo_nome, nova_senha, m_nome_custom, m_slug_custom
                 )
@@ -516,9 +531,8 @@ def main() -> None:
         if not df_users.empty:
             externos = df_users[df_users["Perfil"] == "externo"]
             if not externos.empty:
-                st.write("**Ativar / Desativar acesso externo:**")
                 sel_id = st.selectbox(
-                    "Selecione o usuário",
+                    "Ativar / Desativar acesso externo",
                     options=externos["id"].tolist(),
                     format_func=lambda i: f"{externos.loc[externos['id']==i, 'Login'].values[0]} ({externos.loc[externos['id']==i, 'Status'].values[0]})",
                 )
@@ -530,16 +544,12 @@ def main() -> None:
                     alternar_status_usuario(int(sel_id), False)
                     st.rerun()
 
-    # -----------------------------------------------------------------------
-    # Página 3: Alterar Própria Senha
-    # -----------------------------------------------------------------------
     elif menu == "🔐 Minha Senha":
         st.subheader("Alterar minha senha de acesso")
         with st.form("form_senha"):
             s1 = st.text_input("Nova senha", type="password")
             s2 = st.text_input("Confirmar nova senha", type="password")
-            ok_btn = st.form_submit_button("Atualizar senha", type="primary")
-            if ok_btn:
+            if st.form_submit_button("Atualizar senha", type="primary"):
                 if len(s1) < 6:
                     st.error("A senha deve ter pelo menos 6 caracteres.")
                 elif s1 != s2:
