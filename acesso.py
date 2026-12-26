@@ -61,7 +61,7 @@ def nova(p):
 
 
 def valida(p):
-    return 15 <= len(p) <= 256 and bool(p.strip())
+    return 8 <= len(p) <= 256 and bool(p.strip())
 
 
 def confere(p, h):
@@ -202,7 +202,7 @@ def senha(user):
     with st.form("senha", clear_on_submit=True):
         atual = st.text_input("Senha atual", type="password", max_chars=256)
         p = st.text_input(
-            "Nova senha • mínimo de 15 caracteres", type="password", max_chars=256
+            "Nova senha • mínimo de 8 caracteres", type="password", max_chars=256
         )
         repetir = st.text_input("Confirme a nova senha", type="password", max_chars=256)
         if st.form_submit_button("Salvar e sair"):
@@ -234,7 +234,7 @@ def administrar(user, municipios):
         login = b.text_input("Usuário").strip().lower()
         mun = a.selectbox("Município", list(municipios))
         p = b.text_input(
-            "Senha inicial • mínimo de 15 caracteres", type="password", max_chars=256
+            "Senha inicial • mínimo de 8 caracteres", type="password", max_chars=256
         )
         if st.form_submit_button("Cadastrar usuário"):
             if not nome or not login or not valida(p):

@@ -4,7 +4,7 @@
 
 Use Python 3.12. Instale as dependências com `python -m pip install -r requirements.txt` e execute `streamlit run app.py`. Execute os testes com `python -m unittest`.
 
-Antes de atualizar uma instalação existente, preserve uma cópia do banco e configure **VS_ADMIN_PASSWORD** no gerenciador de segredos do Streamlit ou no ambiente do servidor. Escolha uma senha exclusiva de pelo menos 15 caracteres. Nunca envie a senha ao GitHub. Reinicie o aplicativo. Na primeira execução, entre como **admin** e use **Alterar senha**. O segredo inicial só é usado quando falta um administrador ativo. Uma nova configuração do segredo não altera uma senha já migrada.
+Antes de atualizar uma instalação existente, preserve uma cópia do banco e configure **VS_ADMIN_PASSWORD** no gerenciador de segredos do Streamlit ou no ambiente do servidor. Escolha uma senha exclusiva de pelo menos 8 caracteres. Nunca envie a senha ao GitHub. Reinicie o aplicativo. Na primeira execução, entre como **admin** e use **Alterar senha**. O segredo inicial só é usado quando falta um administrador ativo. Uma nova configuração do segredo não altera uma senha já migrada.
 
 A migração revoga as credenciais administrativas legadas. Usuários externos no mesmo banco continuam cadastrados e seus hashes são atualizados no próximo acesso. Sem provisionamento válido, a entrada permanece suspensa. Cinco falhas bloqueiam a conta por 15 minutos. Após 30 minutos de inatividade a próxima interação exige novo login. Suspensões e alterações de senha invalidam as sessões na interação seguinte. A saída limpa os dados da sessão.
 

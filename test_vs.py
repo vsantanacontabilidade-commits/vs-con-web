@@ -92,6 +92,13 @@ class Fiscal(unittest.TestCase):
 
 
 class Acesso(unittest.TestCase):
+    def test_minimo_senha(self):
+        self.assertFalse(acesso.valida("a" * 7))
+        self.assertTrue(acesso.valida("a" * 8))
+        self.assertTrue(acesso.valida("a" * 256))
+        self.assertFalse(acesso.valida("a" * 257))
+        self.assertFalse(acesso.valida(" " * 8))
+
     def test_acesso(self):
         p = secrets.token_urlsafe(22)
         with (

@@ -18,6 +18,7 @@ from reportlab.platypus import (
 )
 
 from fiscal import REL
+from marca import LOGO
 
 
 def numero(x):
@@ -73,15 +74,18 @@ def imprimir(p, k, rel):
         c.setFillColor(HexColor(azul))
         c.rect(0, h - 9, w, 9, fill=1, stroke=0)
         c.setFont("Helvetica-Bold", 10)
-        c.drawString(34, h - 28, "VS CON    /    GESTÃO FISCAL MUNICIPAL")
+        c.drawImage(
+            str(LOGO), 34, h - 68, width=76, height=44, preserveAspectRatio=True
+        )
+        c.drawString(122, h - 28, "VS CON    /    GESTÃO FISCAL MUNICIPAL")
         c.drawRightString(
             w - 34, h - 28, p["mun_nome"] + " - SP   |   IBGE " + p["ibge"]
         )
         c.setFont("Helvetica-Bold", 17)
-        c.drawString(34, h - 54, REL[k])
+        c.drawString(122, h - 54, REL[k])
         c.setFont("Helvetica", 10)
         c.drawRightString(w - 34, h - 53, periodo(p, k))
-        c.drawString(34, h - 73, ref)
+        c.drawString(122, h - 73, ref)
         c.drawRightString(
             w - 34, h - 73, "Orçamentos fiscal e da seguridade social   |   R$ e %"
         )

@@ -10,6 +10,8 @@ import openpyxl as xl
 import pandas as pd
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from marca import marcar_planilha
+
 LINHAS = json.loads(Path(__file__).with_name("linhas.json").read_text(encoding="utf8"))
 REC = "Previsão atualizada|Realizadas até o bimestre"
 DES = "Dotação atualizada|Empenhadas|Liquidadas|Pagas|RPNP inscritos"
@@ -127,6 +129,7 @@ def modelo(a, contexto):
                 cell.number_format = "#,##0.00"
                 cell.fill = PatternFill("solid", fgColor="E2F2FA")
     b = io.BytesIO()
+    marcar_planilha(s, "A3")
     w.save(b)
     return b.getvalue()
 

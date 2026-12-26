@@ -12,6 +12,7 @@ from openpyxl.cell.cell import MergedCell
 from complementos import grupos, indicadores
 from fiscal import anexo
 from impressao import mes, periodo
+from marca import marcar_planilha
 
 
 def chave(s):
@@ -153,8 +154,9 @@ def arquivo(p, k, poder):
         for j in range(12):
             s.cell(14, j + 2).value = mes(f"<MR-{11 - j}>", p, k)
     s["A8" if rgf else "A7"] = periodo(p, k)
-    s.print_area = ["A3:L205", "A3:H140", "A3:K221", "A3:O147", "A3:O50"][idx]
-    s.print_title_rows = "3:8" if rgf else "3:7"
+    marcar_planilha(s, "A2")
+    s.print_area = ["A2:L205", "A2:H140", "A2:K221", "A2:O147", "A2:O50"][idx]
+    s.print_title_rows = "2:8" if rgf else "2:7"
     s[f"A{[121, 139, 210, 144, 48][idx]}"] = (
         "FONTE: "
         + ("Valores informados pelo usuário" if idx in [2, 3] else "Siconfi / STN")

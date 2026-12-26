@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 from datetime import datetime
 from pathlib import Path
@@ -17,11 +18,12 @@ import audesp
 import fiscal as f
 from complementos import importar, modelo
 from impressao import imprimir, mes, numero, periodo
+from marca import LOGO, marcar_planilha
 from planilha import arquivo
 
 st.set_page_config(
     page_title="VS Con — Inteligência Contábil e Gestão Fiscal",
-    page_icon="📊",
+    page_icon=str(LOGO),
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -29,13 +31,11 @@ st.set_page_config(
 BASE_DIR = Path(__file__).resolve().parent
 st.html(BASE_DIR / "portugues.html", unsafe_allow_javascript=True)
 
-LOGO_CANDIDATES = [
-    BASE_DIR / "Logo nova VS.JPG",
-    BASE_DIR / "Logo nova VSJPG",
-    BASE_DIR / "logo.png",
-    BASE_DIR / "logo.jpg",
-]
-
+LOGO_HTML = (
+    '<img src="data:image/png;base64,'
+    + base64.b64encode(LOGO.read_bytes()).decode("ascii")
+    + '" alt="VS Santana Contabilidade" style="width:clamp(64px,9vw,108px);height:auto;border-radius:8px;flex-shrink:0">'
+)
 SICONFI_BASE = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt"
 TCESP_API_BASE = "https://transparencia.tce.sp.gov.br/api/json"
 HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/8.0"}
@@ -76,13 +76,6 @@ MAPA_COLUNAS_TCE = {
     "vl_arrecadacao": "Arrecadação (R$)",
     "competencia": "Competência",
 }
-
-
-def get_logo_path() -> Optional[Path]:
-    for p in LOGO_CANDIDATES:
-        if p.exists():
-            return p
-    return None
 
 
 def formatar_tabela_tce(df: pd.DataFrame) -> pd.DataFrame:
@@ -195,6 +188,7 @@ def gerar_excel_bytes(pack: dict) -> bytes:
                 "Bimestre": [pack["bimestre"]],
             }
         ).to_excel(writer, sheet_name="Referência", index=False)
+        marcar_planilha(writer.sheets["Referência"], "E1")
         for idx, x in enumerate(pack.get("locais", {}).values(), 1):
             tabela = comparativo(pack, x)[2][0][1].copy()
             tabela.insert(0, "Origem", audesp.descricao(x))
@@ -226,7 +220,7 @@ st.markdown(
       .vs-cabecalho {
         background: linear-gradient(125deg, #0B1F3A 0%, #1B365D 60%, #264D82 100%);
         color: #FFF; padding: 20px 26px; border-radius: 14px; margin-bottom: 18px;
-        display: flex; justify-content: space-between; align-items: center;
+        display: flex; justify-content: space-between; align-items: center; gap:18px; flex-wrap:wrap;
       }
       .vs-cabecalho h1 { margin: 0; font-size: 21px; color: #FFF; }
       .vs-cabecalho p { margin: 4px 0 0; font-size: 12.5px; color: #CBD5E1; }
@@ -251,13 +245,12 @@ st.markdown(
 
 
 def tela_login() -> None:
-    logo_path = get_logo_path()
     _, col, _ = st.columns([1, 1.5, 1])
     with col:
-        if logo_path:
-            st.image(str(logo_path), width="stretch")
         st.markdown(
-            '<div class="vs-cabecalho" style="display:block;text-align:center;"><h1>VS Con — Acesso Seguro</h1><p>VS Santana Contabilidade LTDA</p></div>',
+            '<div class="vs-cabecalho" style="display:block;text-align:center;">'
+            + LOGO_HTML
+            + "<h1>VS Con — Acesso Seguro</h1><p>VS Santana Contabilidade LTDA</p></div>",
             unsafe_allow_html=True,
         )
         with st.form("form_login", clear_on_submit=True):
@@ -706,7 +699,9 @@ def main():
         _, centro, _ = st.columns([1, 4, 1])
         with centro:
             st.markdown(
-                '<div class="vs-cabecalho"><div><h1>VS Con</h1><p>Gestão fiscal municipal</p></div></div>',
+                '<div class="vs-cabecalho">'
+                + LOGO_HTML
+                + '<div style="flex:1"><h1>VS Con</h1><p>Gestão fiscal municipal</p></div></div>',
                 unsafe_allow_html=True,
             )
             st.subheader("Primeiro acesso")
@@ -714,7 +709,7 @@ def main():
             with st.expander("Onde cadastrar a primeira senha?", expanded=True):
                 st.markdown("""1. Entre no [painel do Streamlit](https://share.streamlit.io/) com a conta responsável pelo VS Con.
 2. Ao lado de **vs-con-web**, abra **⋮** e escolha **Configurações** (*Settings*).
-3. Na aba **Segredos** (*Secrets*), adicione a chave `VS_ADMIN_PASSWORD` e atribua uma senha exclusiva de 15 a 256 caracteres entre aspas. Preserve as demais configurações.
+3. Na aba **Segredos** (*Secrets*), adicione a chave `VS_ADMIN_PASSWORD` e atribua uma senha exclusiva de 8 a 256 caracteres entre aspas. Preserve as demais configurações.
 4. Clique em **Salvar** (*Save*) e, no menu **⋮**, escolha **Reiniciar aplicativo** (*Reboot app*).
 5. Volte ao VS Con e entre com o usuário `admin` e a senha cadastrada.""")
             st.caption(
@@ -731,8 +726,7 @@ def main():
     ss.ticket = (*ss.ticket[:2], int(auth.time.time()))
     admin = user["perfil"] == "admin"
     with st.sidebar:
-        if get_logo_path():
-            st.image(str(get_logo_path()), width="stretch")
+        st.image(str(LOGO), width=142)
         st.text(user["nome"])
         st.caption("Gestão de acessos e municípios" if admin else "Acesso municipal")
         area = st.radio(
@@ -752,7 +746,9 @@ def main():
             auth.sair()
         st.markdown(f"[Manual da STN ↗]({f.MDF})")
     st.markdown(
-        '<div class="vs-cabecalho"><div><h1>VS Con</h1><p>Gestão fiscal municipal</p></div><div class="vs-tag-topo">RREO &nbsp; / &nbsp; RGF</div></div>',
+        '<div class="vs-cabecalho">'
+        + LOGO_HTML
+        + '<div style="flex:1"><h1>VS Con</h1><p>Gestão fiscal municipal</p></div><div class="vs-tag-topo">RREO &nbsp; / &nbsp; RGF</div></div>',
         unsafe_allow_html=True,
     )
     if area == "Administração" and admin:
