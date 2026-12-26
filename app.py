@@ -1,6 +1,7 @@
 """
-VS Con Web — Sistema Fiscal e Contábil Online (TCE-SP)
-Identidade visual VS Santana Contabilidade LTDA + Controle de acesso por município.
+VS Con Web — Sistema de Inteligência Contábil e Gestão Fiscal Municipal
+VS Santana Contabilidade LTDA
+Fontes: API Pública do SICONFI (STN) — RREO (Anexos 01, 06, 08) e RGF — e TCESP/Audesp.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import streamlit as st
 # Configurações Gerais
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="VS Con — Painel Fiscal e Contábil",
+    page_title="VS Con — Inteligência Contábil e Fiscal",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -35,18 +36,28 @@ LOGO_CANDIDATES = [
     BASE_DIR / "logo.png",
     BASE_DIR / "logo.jpg",
 ]
-API_BASE_URL = "https://transparencia.tce.sp.gov.br/api/json"
-HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/2.1"}
 
-MUNICIPIOS_SUGERIDOS = {
-    "Capela do Alto": "capela-do-alto",
-    "Araçoiaba da Serra": "aracoiaba-da-serra",
-    "Sorocaba": "sorocaba",
-    "Votorantim": "votorantim",
-    "Iperó": "ipero",
-    "Boituva": "boituva",
-    "Tatuí": "tatui",
-    "Itapetininga": "itapetininga",
+SICONFI_BASE = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt"
+HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/3.0"}
+
+MUNICIPIOS = {
+    "Araçoiaba da Serra": {"ibge": "3502903", "slug": "aracoiaba-da-serra", "audesp": "6157"},
+    "Capela do Alto": {"ibge": "3510302", "slug": "capela-do-alto", "audesp": "6307"},
+    "Sorocaba": {"ibge": "3552205", "slug": "sorocaba", "audesp": "7145"},
+    "Votorantim": {"ibge": "3557006", "slug": "votorantim", "audesp": "7241"},
+    "Iperó": {"ibge": "3521002", "slug": "ipero", "audesp": "6517"},
+    "Boituva": {"ibge": "3507001", "slug": "boituva", "audesp": "6239"},
+    "Tatuí": {"ibge": "3554003", "slug": "tatui", "audesp": "7181"},
+    "Itapetininga": {"ibge": "3522307", "slug": "itapetininga", "audesp": "6543"},
+}
+
+BIMESTRES_LABEL = {
+    1: "1º Bimestre (Jan–Fev)",
+    2: "2º Bimestre (Mar–Abr)",
+    3: "3º Bimestre (Mai–Jun)",
+    4: "4º Bimestre (Jul–Ago)",
+    5: "5º Bimestre (Set–Out)",
+    6: "6º Bimestre (Nov–Dez)",
 }
 
 
@@ -57,15 +68,29 @@ def get_logo_path() -> Optional[Path]:
     return None
 
 
+def brl(valor: Optional[float]) -> str:
+    if valor is None:
+        return "—"
+    return f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def badge_resultado(valor: Optional[float]) -> str:
+    if valor is None:
+        return '<span class="vs-badge vs-cinza">Pendente</span>'
+    if valor > 0:
+        return '<span class="vs-badge vs-verde">Superávit</span>'
+    if valor < 0:
+        return '<span class="vs-badge vs-vermelho">Déficit</span>'
+    return '<span class="vs-badge vs-azul">Equilibrado</span>'
+
+
 # ---------------------------------------------------------------------------
-# Segurança (PBKDF2-SHA256) & Banco de Dados SQLite
+# Segurança & Banco de Dados SQLite
 # ---------------------------------------------------------------------------
 def hash_password(password: str, salt: Optional[str] = None) -> str:
     if salt is None:
         salt = os.urandom(16).hex()
-    dk = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), bytes.fromhex(salt), 120_000
-    )
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), 120_000)
     return f"{salt}${dk.hex()}"
 
 
@@ -94,7 +119,7 @@ def init_db() -> None:
                 senha_hash TEXT NOT NULL,
                 perfil TEXT NOT NULL CHECK(perfil IN ('admin', 'externo')),
                 municipio_nome TEXT,
-                municipio_slug TEXT,
+                municipio_ibge TEXT,
                 ativo INTEGER NOT NULL DEFAULT 1,
                 criado_em TEXT NOT NULL
             )
@@ -104,7 +129,7 @@ def init_db() -> None:
         if cur.fetchone()[0] == 0:
             conn.execute(
                 """
-                INSERT INTO usuarios (username, nome, senha_hash, perfil, municipio_nome, municipio_slug, ativo, criado_em)
+                INSERT INTO usuarios (username, nome, senha_hash, perfil, municipio_nome, municipio_ibge, ativo, criado_em)
                 VALUES (?, ?, ?, 'admin', 'Todos os Municípios', '*', 1, ?)
                 """,
                 ("admin", "Administrador VS Con", hash_password("admin123"), datetime.now().isoformat()),
@@ -128,9 +153,8 @@ def listar_usuarios() -> pd.DataFrame:
         return pd.read_sql_query(
             """
             SELECT id, username AS Login, nome AS Nome, perfil AS Perfil,
-                   municipio_nome AS Município, municipio_slug AS Slug,
-                   CASE WHEN ativo = 1 THEN 'Ativo' ELSE 'Inativo' END AS Status,
-                   criado_em AS Criado_Em
+                   municipio_nome AS Município, municipio_ibge AS IBGE,
+                   CASE WHEN ativo = 1 THEN 'Ativo' ELSE 'Inativo' END AS Status
             FROM usuarios
             ORDER BY perfil ASC, nome ASC
             """,
@@ -139,15 +163,15 @@ def listar_usuarios() -> pd.DataFrame:
 
 
 def criar_usuario_externo(
-    username: str, nome: str, senha: str, municipio_nome: str, municipio_slug: str
+    username: str, nome: str, senha: str, municipio_nome: str, municipio_ibge: str
 ) -> tuple[bool, str]:
-    if not username or not nome or not senha or not municipio_slug:
+    if not username or not nome or not senha or not municipio_ibge:
         return False, "Preencha todos os campos obrigatórios."
     try:
         with get_conn() as conn:
             conn.execute(
                 """
-                INSERT INTO usuarios (username, nome, senha_hash, perfil, municipio_nome, municipio_slug, ativo, criado_em)
+                INSERT INTO usuarios (username, nome, senha_hash, perfil, municipio_nome, municipio_ibge, ativo, criado_em)
                 VALUES (?, ?, ?, 'externo', ?, ?, 1, ?)
                 """,
                 (
@@ -155,12 +179,12 @@ def criar_usuario_externo(
                     nome.strip(),
                     hash_password(senha),
                     municipio_nome.strip(),
-                    municipio_slug.strip().lower(),
+                    municipio_ibge.strip(),
                     datetime.now().isoformat(),
                 ),
             )
             conn.commit()
-        return True, f"Usuário '{username}' criado com acesso exclusivo a {municipio_nome}."
+        return True, f"Usuário '{username}' criado para {municipio_nome}."
     except sqlite3.IntegrityError:
         return False, f"O login '{username}' já existe."
 
@@ -181,89 +205,173 @@ def alterar_senha(user_id: int, nova_senha: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Coleta TCE-SP (API REST Mensal com Cache)
+# Coleta Oficial SICONFI (RREO e RGF) + IPCA (Banco Central)
 # ---------------------------------------------------------------------------
-def _normalizar_moeda(serie: pd.Series) -> pd.Series:
-    return pd.to_numeric(
-        serie.astype(str)
-        .str.strip()
-        .str.replace(".", "", regex=False)
-        .str.replace(",", ".", regex=False),
-        errors="coerce",
-    ).fillna(0.0)
+@st.cache_data(ttl=3600, show_spinner=False)
+def buscar_rreo(ibge: str, ano: int, bimestre: int) -> pd.DataFrame:
+    url = f"{SICONFI_BASE}/rreo"
+    params = {
+        "an_exercicio": ano,
+        "nr_periodo": bimestre,
+        "co_tipo_demonstrativo": "RREO",
+        "id_ente": ibge,
+    }
+    try:
+        r = requests.get(url, params=params, headers=HEADERS, timeout=30)
+        if r.status_code == 200:
+            items = r.json().get("items", [])
+            return pd.DataFrame(items)
+    except Exception:
+        pass
+    return pd.DataFrame()
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def consultar_tcesp_api(
-    municipio_slug: str, exercicio: int, meses: tuple[int, ...]
-) -> dict[str, pd.DataFrame]:
-    resultado: dict[str, pd.DataFrame] = {}
-    for tipo in ("despesas", "receitas"):
-        partes = []
-        for m in meses:
-            url = f"{API_BASE_URL}/{tipo}/{municipio_slug}/{exercicio}/{m}"
-            try:
-                r = requests.get(url, headers=HEADERS, timeout=20)
-                if r.status_code == 200:
-                    dados = r.json()
-                    if isinstance(dados, list) and dados:
-                        df_m = pd.DataFrame(dados)
-                        df_m["mes_consulta"] = f"{m:02d}/{exercicio}"
-                        partes.append(df_m)
-            except Exception:
-                continue
-        if partes:
-            df = pd.concat(partes, ignore_index=True)
-            if "vl_despesa" in df.columns:
-                df["valor_num"] = _normalizar_moeda(df["vl_despesa"])
-            elif "vl_arrecadacao" in df.columns:
-                df["valor_num"] = _normalizar_moeda(df["vl_arrecadacao"])
-            else:
-                df["valor_num"] = 0.0
-            resultado[tipo] = df
-    return resultado
+def buscar_rgf(ibge: str, ano: int, quadrimestre: int, poder: str = "E") -> pd.DataFrame:
+    url = f"{SICONFI_BASE}/rgf"
+    params = {
+        "an_exercicio": ano,
+        "in_periodicidade": "Q",
+        "nr_periodo": quadrimestre,
+        "co_tipo_demonstrativo": "RGF",
+        "co_poder": poder,
+        "id_ente": ibge,
+    }
+    try:
+        r = requests.get(url, params=params, headers=HEADERS, timeout=30)
+        if r.status_code == 200:
+            items = r.json().get("items", [])
+            return pd.DataFrame(items)
+    except Exception:
+        pass
+    return pd.DataFrame()
 
 
-def gerar_excel_bytes(dados: dict[str, pd.DataFrame]) -> bytes:
+@st.cache_data(ttl=3600, show_spinner=False)
+def buscar_ipca_12m() -> Optional[float]:
+    url = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.13522/dados/ultimos/1?formato=json"
+    try:
+        r = requests.get(url, timeout=15)
+        if r.status_code == 200:
+            dados = r.json()
+            if dados:
+                return float(dados[-1]["valor"])
+    except Exception:
+        pass
+    return None
+
+
+def regra_ipca_confiatta(ipca: Optional[float]) -> Optional[float]:
+    if ipca is None:
+        return None
+    if ipca < 1.5:
+        return 1.5
+    if ipca <= 4.5:
+        return 3.0
+    return 4.5
+
+
+def extrair_valor(df: pd.DataFrame, anexo: str, conta_contem: str, coluna_contem: str) -> Optional[float]:
+    if df.empty:
+        return None
+    sub = df.copy()
+    if anexo and "anexo" in sub.columns:
+        sub = sub[sub["anexo"].astype(str).str.contains(anexo, case=False, na=False)]
+    if conta_contem and "conta" in sub.columns:
+        sub = sub[sub["conta"].astype(str).str.contains(conta_contem, case=False, na=False)]
+    if coluna_contem and "coluna" in sub.columns:
+        sub = sub[sub["coluna"].astype(str).str.contains(coluna_contem, case=False, na=False)]
+    if sub.empty or "valor" not in sub.columns:
+        return None
+    return float(pd.to_numeric(sub["valor"], errors="coerce").dropna().iloc[0])
+
+
+def extrair_rreo_resumo(df_rreo: pd.DataFrame) -> dict[str, Optional[float]]:
+    rec_prev = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS RECEITAS", "PREVISÃO ATUALIZADA")
+    rec_bim = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS RECEITAS", "No Bimestre")
+    rec_acum = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS RECEITAS", "Até o Bimestre")
+
+    desp_bim = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS DESPESAS", "DESPESAS EMPENHADAS NO BIMESTRE")
+    desp_acum = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS DESPESAS", "DESPESAS EMPENHADAS ATÉ O BIMESTRE")
+
+    res_orc_bim = (rec_bim - desp_bim) if (rec_bim is not None and desp_bim is not None) else None
+    res_orc_acum = (rec_acum - desp_acum) if (rec_acum is not None and desp_acum is not None) else None
+
+    prim_acima_acum = extrair_valor(df_rreo, "Anexo 06", "RESULTADO PRIMÁRIO - Acima da Linha", "Até o Bimestre")
+    nom_acima_acum = extrair_valor(df_rreo, "Anexo 06", "RESULTADO NOMINAL - Acima da Linha", "Até o Bimestre")
+    prim_abaixo_acum = extrair_valor(df_rreo, "Anexo 06", "RESULTADO PRIMÁRIO - Abaixo da Linha", "Até o Bimestre")
+    nom_abaixo_acum = extrair_valor(df_rreo, "Anexo 06", "RESULTADO NOMINAL - Abaixo da Linha", "Até o Bimestre")
+
+    return {
+        "rec_prev": rec_prev,
+        "rec_bim": rec_bim,
+        "rec_acum": rec_acum,
+        "desp_bim": desp_bim,
+        "desp_acum": desp_acum,
+        "res_orc_bim": res_orc_bim,
+        "res_orc_acum": res_orc_acum,
+        "prim_acima_acum": prim_acima_acum,
+        "nom_acima_acum": nom_acima_acum,
+        "prim_abaixo_acum": prim_abaixo_acum,
+        "nom_abaixo_acum": nom_abaixo_acum,
+    }
+
+
+def gerar_excel_bytes(df_rreo: pd.DataFrame, df_rgf_e: pd.DataFrame, df_rgf_l: pd.DataFrame) -> bytes:
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        for nome, df in dados.items():
-            if not df.empty:
-                df.to_excel(writer, sheet_name=nome.capitalize(), index=False)
+        if not df_rreo.empty:
+            df_rreo.to_excel(writer, sheet_name="RREO", index=False)
+        if not df_rgf_e.empty:
+            df_rgf_e.to_excel(writer, sheet_name="RGF_Executivo", index=False)
+        if not df_rgf_l.empty:
+            df_rgf_l.to_excel(writer, sheet_name="RGF_Legislativo", index=False)
     buf.seek(0)
     return buf.getvalue()
 
 
-def format_brl(valor: float) -> str:
-    return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-
-
 # ---------------------------------------------------------------------------
-# Estilo Institucional VS Santana Contabilidade (Azul-Marinho da Logo)
+# Estilo Institucional VS Santana Contabilidade + Impressão A4 limpa
 # ---------------------------------------------------------------------------
 st.markdown(
     """
     <style>
-      .vs-header {
+      .vs-topbar {
         background: linear-gradient(135deg, #1b365d 0%, #244775 100%);
         color: #ffffff;
         padding: 18px 24px;
         border-radius: 12px;
         margin-bottom: 18px;
-        box-shadow: 0 2px 10px rgba(27, 54, 93, 0.15);
       }
-      .vs-header h1 { margin: 0; font-size: 22px; font-weight: 700; color: #fff; }
-      .vs-header p { margin: 4px 0 0; font-size: 13px; color: #cbd5e1; }
-      .vs-kpi {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-left: 5px solid #1b365d;
-        border-radius: 10px;
-        padding: 16px 18px;
-        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+      .vs-topbar h1 { margin: 0; font-size: 22px; font-weight: 700; color: #fff; }
+      .vs-topbar p { margin: 4px 0 0; font-size: 13px; color: #cbd5e1; }
+      .vs-section-title {
+        font-size: 16px; font-weight: 700; color: #1b365d;
+        border-bottom: 2px solid #1b365d; padding-bottom: 4px; margin: 18px 0 10px 0;
       }
-      .vs-kpi .label { font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: 600; }
-      .vs-kpi .val { font-size: 22px; font-weight: 700; color: #1b365d; margin-top: 4px; }
+      .vs-table {
+        width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 16px;
+        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;
+      }
+      .vs-table th {
+        background: #f1f5f9; color: #1b365d; text-align: left; padding: 10px 12px;
+        font-weight: 700; border-bottom: 1px solid #cbd5e1;
+      }
+      .vs-table td {
+        padding: 9px 12px; border-bottom: 1px solid #e2e8f0; color: #0f172a;
+      }
+      .vs-num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+      .vs-badge {
+        display: inline-block; padding: 3px 10px; border-radius: 999px;
+        font-size: 12px; font-weight: 600;
+      }
+      .vs-verde { background: #dcfce7; color: #166534; }
+      .vs-vermelho { background: #fee2e2; color: #991b1b; }
+      .vs-azul { background: #dbeafe; color: #1e40af; }
+      .vs-cinza { background: #f1f5f9; color: #475569; }
+      @media print {
+        [data-testid="stSidebar"], .stButton, .stSelectbox, .stDownloadButton { display: none !important; }
+      }
     </style>
     """,
     unsafe_allow_html=True,
@@ -277,36 +385,30 @@ def tela_login() -> None:
     logo_path = get_logo_path()
     _, col, _ = st.columns([1, 1.2, 1])
     with col:
-        st.write("")
         if logo_path:
-            c_l, c_m, c_r = st.columns([1, 2, 1])
-            with c_m:
+            c1, c2, c3 = st.columns([1, 2, 1])
+            with c2:
                 st.image(str(logo_path), use_container_width=True)
         st.markdown(
             """
-            <div class="vs-header" style="text-align:center;">
+            <div class="vs-topbar" style="text-align:center;">
               <h1>VS Con — Acesso Online</h1>
-              <p>VS Santana Contabilidade LTDA • Portal Fiscal (TCE-SP)</p>
+              <p>VS Santana Contabilidade LTDA • Inteligência Contábil e Gestão Fiscal</p>
             </div>
             """,
             unsafe_allow_html=True,
         )
         with st.form("form_login"):
-            username = st.text_input("Usuário (login)", placeholder="Ex: admin ou capela.prefeitura")
+            username = st.text_input("Usuário (login)", placeholder="Ex: admin")
             password = st.text_input("Senha", type="password", placeholder="Digite sua senha")
-            entrar = st.form_submit_button("Entrar", use_container_width=True, type="primary")
-            if entrar:
+            if st.form_submit_button("Entrar", use_container_width=True, type="primary"):
                 user = autenticar(username, password)
                 if user:
                     st.session_state["user"] = user
                     st.rerun()
                 else:
                     st.error("Usuário ou senha inválidos, ou conta inativa.")
-
-        st.caption(
-            "Primeiro acesso (Administrador): login **`admin`** / senha **`admin123`**. "
-            "Altere essa senha imediatamente após entrar."
-        )
+        st.caption("Primeiro acesso Admin: **`admin`** / **`admin123`**.")
 
 
 # ---------------------------------------------------------------------------
@@ -328,221 +430,178 @@ def main() -> None:
             st.image(str(logo_path), use_container_width=True)
         st.markdown(f"### 👤 {user['nome']}")
         st.caption(f"Perfil: **{'Administrador' if is_admin else 'Usuário Externo'}**")
-        if not is_admin:
-            st.info(f"Município liberado:\n**{user['municipio_nome']}**")
-
         st.divider()
-        if is_admin:
-            menu = st.radio(
-                "Navegação",
-                ["📊 Painel Fiscal (TCE-SP)", "👥 Gestão de Usuários", "🔐 Minha Senha"],
-            )
-        else:
-            menu = st.radio(
-                "Navegação",
-                ["📊 Painel Fiscal (TCE-SP)", "🔐 Minha Senha"],
-            )
-
+        opcoes_menu = ["📊 Relatório Fiscal (SICONFI)", "👥 Gestão de Usuários", "🔐 Minha Senha"] if is_admin else ["📊 Relatório Fiscal (SICONFI)", "🔐 Minha Senha"]
+        menu = st.radio("Navegação", opcoes_menu)
         st.divider()
         if st.button("Sair do sistema", use_container_width=True):
             del st.session_state["user"]
             st.rerun()
 
-    st.markdown(
-        """
-        <div class="vs-header">
-          <h1>VS Con — Painel Fiscal e Contábil (TCE-SP)</h1>
-          <p>VS Santana Contabilidade LTDA • Consulta Online Segura por Município</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    if menu == "📊 Painel Fiscal (TCE-SP)":
-        col_f1, col_f2, col_f3 = st.columns([2, 1, 2])
-        with col_f1:
+    if menu == "📊 Relatório Fiscal (SICONFI)":
+        col1, col2, col3, col4 = st.columns([2, 1, 2, 1.2])
+        with col1:
             if is_admin:
-                opcoes = list(MUNICIPIOS_SUGERIDOS.keys()) + ["Outro (informar slug)"]
-                escolha = st.selectbox("Município", opcoes)
-                if escolha == "Outro (informar slug)":
-                    mun_nome = st.text_input("Nome do município", value="Capela do Alto")
-                    mun_slug = st.text_input("Slug na API do TCE-SP", value="capela-do-alto")
-                else:
-                    mun_nome = escolha
-                    mun_slug = MUNICIPIOS_SUGERIDOS[escolha]
+                mun_nome = st.selectbox("Município", list(MUNICIPIOS.keys()), index=0)
+                mun_ibge = MUNICIPIOS[mun_nome]["ibge"]
             else:
                 mun_nome = user["municipio_nome"]
-                mun_slug = user["municipio_slug"]
-                st.text_input("Município (acesso restrito)", value=mun_nome, disabled=True)
-
-        with col_f2:
-            exercicio = st.selectbox("Exercício", [2026, 2025, 2024, 2023], index=3)
-
-        with col_f3:
-            meses_sel = st.multiselect(
-                "Meses",
-                options=list(range(1, 13)),
-                default=[1, 2, 3],
-                format_func=lambda m: f"Mês {m:02d}",
+                mun_ibge = user["municipio_ibge"]
+                st.text_input("Município", value=mun_nome, disabled=True)
+        with col2:
+            ano = st.selectbox("Exercício", [2026, 2025, 2024, 2023], index=0)
+        with col3:
+            bimestre = st.selectbox(
+                "Competência (RREO)",
+                options=[1, 2, 3, 4, 5, 6],
+                index=4,
+                format_func=lambda b: BIMESTRES_LABEL[b],
             )
+        with col4:
+            st.write("")
+            st.write("")
+            carregar = st.button("🔄 Atualizar dados", type="primary", use_container_width=True)
 
-        if st.button("🔄 Consultar dados no TCE-SP", type="primary") and meses_sel:
-            with st.spinner(f"Consultando {mun_nome} ({exercicio}) no TCE-SP..."):
-                st.session_state["dados_tcesp"] = consultar_tcesp_api(
-                    mun_slug, exercicio, tuple(sorted(meses_sel))
-                )
-                st.session_state["dados_meta"] = f"{mun_nome} — {exercicio}"
+        if carregar:
+            with st.spinner(f"Buscando dados oficiais de {mun_nome} no SICONFI..."):
+                quad = 1 if bimestre <= 2 else (2 if bimestre <= 4 else 3)
+                df_rreo = buscar_rreo(mun_ibge, ano, bimestre)
+                df_rgf_e = buscar_rgf(mun_ibge, ano, quad, "E")
+                df_rgf_l = buscar_rgf(mun_ibge, ano, quad, "L")
+                ipca_12m = buscar_ipca_12m()
+                st.session_state["vs_con_data"] = {
+                    "mun_nome": mun_nome,
+                    "ano": ano,
+                    "bimestre": bimestre,
+                    "df_rreo": df_rreo,
+                    "df_rgf_e": df_rgf_e,
+                    "df_rgf_l": df_rgf_l,
+                    "ipca_12m": ipca_12m,
+                }
 
-        dados = st.session_state.get("dados_tcesp")
-        if not dados:
-            st.info(
-                "Selecione o exercício e os meses acima e clique em **Consultar dados no TCE-SP** "
-                "para carregar receitas e despesas oficiais."
+        pack = st.session_state.get("vs_con_data")
+        if not pack:
+            st.markdown(
+                """
+                <div class="vs-topbar">
+                  <h1>VS Con — Inteligência Contábil e Gestão Fiscal</h1>
+                  <p>VS Santana Contabilidade LTDA • Selecione o município, o exercício e a competência acima e clique em <b>Atualizar dados</b>.</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
             )
             return
 
-        df_rec = dados.get("receitas", pd.DataFrame())
-        df_desp = dados.get("despesas", pd.DataFrame())
+        df_rreo = pack["df_rreo"]
+        df_rgf_e = pack["df_rgf_e"]
+        df_rgf_l = pack["df_rgf_l"]
+        res = extrair_rreo_resumo(df_rreo)
+        ipca = pack["ipca_12m"]
+        taxa_proj = regra_ipca_confiatta(ipca)
 
-        tot_rec = float(df_rec["valor_num"].sum()) if not df_rec.empty else 0.0
-        tot_desp = float(df_desp["valor_num"].sum()) if not df_desp.empty else 0.0
-        resultado = tot_rec - tot_desp
-        execucao = (tot_desp / tot_rec * 100) if tot_rec > 0 else 0.0
-
-        st.caption(f"Exibindo dados de: **{st.session_state.get('dados_meta', mun_nome)}**")
-
-        k1, k2, k3, k4 = st.columns(4)
-        k1.markdown(
-            f'<div class="vs-kpi"><div class="label">Receita Arrecadada</div><div class="val">{format_brl(tot_rec)}</div></div>',
-            unsafe_allow_html=True,
-        )
-        k2.markdown(
-            f'<div class="vs-kpi"><div class="label">Despesa Registrada</div><div class="val">{format_brl(tot_desp)}</div></div>',
-            unsafe_allow_html=True,
-        )
-        k3.markdown(
-            f'<div class="vs-kpi"><div class="label">Resultado Orçamentário</div><div class="val">{format_brl(resultado)}</div></div>',
-            unsafe_allow_html=True,
-        )
-        k4.markdown(
-            f'<div class="vs-kpi"><div class="label">Execução (Desp. / Rec.)</div><div class="val">{execucao:.1f}%</div></div>',
+        st.markdown(
+            f"""
+            <div class="vs-topbar">
+              <h1>VS CON • {pack['mun_nome']} · RREO {BIMESTRES_LABEL[pack['bimestre']]} / {pack['ano']}</h1>
+              <p>Resultados Fiscais, Orçamentários e Financeiros • Fonte: SICONFI / STN (Pressione Ctrl + P para imprimir em PDF)</p>
+            </div>
+            """,
             unsafe_allow_html=True,
         )
 
-        st.write("")
-        c_g1, c_g2 = st.columns(2)
-        with c_g1:
-            st.subheader("Receita vs. Despesa por Mês")
-            meses_todos = sorted(
-                set(
-                    (df_rec["mes_consulta"].tolist() if not df_rec.empty else [])
-                    + (df_desp["mes_consulta"].tolist() if not df_desp.empty else [])
-                )
-            )
-            if meses_todos:
-                rec_m = (
-                    df_rec.groupby("mes_consulta")["valor_num"].sum()
-                    if not df_rec.empty
-                    else pd.Series(dtype=float)
-                )
-                desp_m = (
-                    df_desp.groupby("mes_consulta")["valor_num"].sum()
-                    if not df_desp.empty
-                    else pd.Series(dtype=float)
-                )
-                chart_df = pd.DataFrame(
-                    {
-                        "Receita": [rec_m.get(m, 0.0) for m in meses_todos],
-                        "Despesa": [desp_m.get(m, 0.0) for m in meses_todos],
-                    },
-                    index=meses_todos,
-                )
-                st.bar_chart(chart_df)
+        # Tabela 1: Acumulado no Exercício
+        st.markdown(f'<div class="vs-section-title">Resultados Fiscais e Orçamentários — Acumulado ({pack["bimestre"]*2:02d} meses • R$)</div>', unsafe_allow_html=True)
+        tabela_acum = f"""
+        <table class="vs-table">
+          <thead>
+            <tr><th>Indicador</th><th class="vs-num">Valor (R$)</th><th>Situação</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Receita prevista anual atualizada</td><td class="vs-num">{brl(res['rec_prev'])}</td><td><span class="vs-badge vs-azul">Informativo</span></td></tr>
+            <tr><td>Receita realizada (acumulada)</td><td class="vs-num">{brl(res['rec_acum'])}</td><td><span class="vs-badge vs-azul">Informativo</span></td></tr>
+            <tr><td>Despesa empenhada (acumulada)</td><td class="vs-num">{brl(res['desp_acum'])}</td><td><span class="vs-badge vs-azul">Informativo</span></td></tr>
+            <tr><td>Resultado orçamentário por empenho</td><td class="vs-num">{brl(res['res_orc_acum'])}</td><td>{badge_resultado(res['res_orc_acum'])}</td></tr>
+            <tr><td>Primário sem RPPS • acima da linha</td><td class="vs-num">{brl(res['prim_acima_acum'])}</td><td>{badge_resultado(res['prim_acima_acum'])}</td></tr>
+            <tr><td>Nominal sem RPPS • acima da linha</td><td class="vs-num">{brl(res['nom_acima_acum'])}</td><td>{badge_resultado(res['nom_acima_acum'])}</td></tr>
+            <tr><td>Primário sem RPPS • abaixo da linha</td><td class="vs-num">{brl(res['prim_abaixo_acum'])}</td><td>{badge_resultado(res['prim_abaixo_acum'])}</td></tr>
+            <tr><td>Nominal sem RPPS • abaixo da linha</td><td class="vs-num">{brl(res['nom_abaixo_acum'])}</td><td>{badge_resultado(res['nom_abaixo_acum'])}</td></tr>
+          </tbody>
+        </table>
+        """
+        st.markdown(tabela_acum, unsafe_allow_html=True)
 
-        with c_g2:
-            st.subheader("Detalhamento de Despesas")
-            coluna_grupo = next(
-                (c for c in ("ds_fonte_recurso", "evento", "orgao") if c in df_desp.columns),
-                None,
-            )
-            if not df_desp.empty and coluna_grupo:
-                grupo_df = (
-                    df_desp.groupby(coluna_grupo)["valor_num"]
-                    .sum()
-                    .sort_values(ascending=False)
-                    .head(8)
-                )
-                st.bar_chart(grupo_df)
-            else:
-                st.caption("Sem agrupamento disponível neste retorno da API.")
+        # Tabela 2: Bimestre Isolado
+        st.markdown(f'<div class="vs-section-title">Execução no Bimestre Isolado — {BIMESTRES_LABEL[pack["bimestre"]]} (R$)</div>', unsafe_allow_html=True)
+        tabela_bim = f"""
+        <table class="vs-table">
+          <thead>
+            <tr><th>Indicador</th><th class="vs-num">Valor (R$)</th><th>Situação</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Receita realizada no bimestre</td><td class="vs-num">{brl(res['rec_bim'])}</td><td><span class="vs-badge vs-azul">Informativo</span></td></tr>
+            <tr><td>Despesa empenhada no bimestre</td><td class="vs-num">{brl(res['desp_bim'])}</td><td><span class="vs-badge vs-azul">Informativo</span></td></tr>
+            <tr><td>Resultado orçamentário no bimestre</td><td class="vs-num">{brl(res['res_orc_bim'])}</td><td>{badge_resultado(res['res_orc_bim'])}</td></tr>
+          </tbody>
+        </table>
+        """
+        st.markdown(tabela_bim, unsafe_allow_html=True)
+
+        # Tabela 3: Parâmetro de Projeção IPCA (Metodologia Confiatta)
+        st.markdown('<div class="vs-section-title">Parâmetro Gerencial de Projeção (IPCA / BCB Série 13522)</div>', unsafe_allow_html=True)
+        st.markdown(
+            f"""
+            <table class="vs-table">
+              <thead>
+                <tr><th>IPCA acumulado 12m (BCB)</th><th class="vs-num">Correção Aplicável</th><th>Regra</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>{f'{ipca:.2f}%'.replace('.', ',') if ipca is not None else '—'}</td>
+                  <td class="vs-num">{f'{taxa_proj:.2f}%'.replace('.', ',') if taxa_proj is not None else '—'}</td>
+                  <td>Piso 1,5% • Meta 3,0% • Teto 4,5%</td>
+                </tr>
+              </tbody>
+            </table>
+            """,
+            unsafe_allow_html=True,
+        )
 
         st.download_button(
-            label="📥 Baixar Relatório Completo (.xlsx)",
-            data=gerar_excel_bytes(dados),
-            file_name=f"VS_Con_{mun_slug}_{exercicio}.xlsx",
+            label="📥 Baixar Base Bruta Completa SICONFI (.xlsx)",
+            data=gerar_excel_bytes(df_rreo, df_rgf_e, df_rgf_l),
+            file_name=f"VS_Con_{pack['mun_nome'].replace(' ', '_')}_{pack['ano']}_B{pack['bimestre']}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
 
-        tab_d, tab_r = st.tabs(["Despesas", "Receitas"])
-        with tab_d:
-            if not df_desp.empty:
-                st.dataframe(df_desp.drop(columns=["valor_num"], errors="ignore"), use_container_width=True)
-            else:
-                st.info("Nenhuma despesa retornada para o período.")
-        with tab_r:
-            if not df_rec.empty:
-                st.dataframe(df_rec.drop(columns=["valor_num"], errors="ignore"), use_container_width=True)
-            else:
-                st.info("Nenhuma receita retornada para o período.")
+        with st.expander("🔎 Ver tabelas brutas retornadas pelo SICONFI (RREO / RGF)"):
+            t1, t2, t3 = st.tabs(["RREO", "RGF Executivo", "RGF Legislativo"])
+            with t1:
+                st.dataframe(df_rreo, use_container_width=True)
+            with t2:
+                st.dataframe(df_rgf_e, use_container_width=True)
+            with t3:
+                st.dataframe(df_rgf_l, use_container_width=True)
 
     elif menu == "👥 Gestão de Usuários" and is_admin:
         st.subheader("Criar novo usuário externo")
         with st.form("form_novo_usuario", clear_on_submit=True):
             c1, c2 = st.columns(2)
             with c1:
-                novo_nome = st.text_input("Nome completo / Órgão", placeholder="Ex: Secretaria de Finanças - Capela")
-                novo_login = st.text_input("Login de acesso", placeholder="Ex: capela.financas")
+                novo_nome = st.text_input("Nome completo / Órgão")
+                novo_login = st.text_input("Login de acesso")
             with c2:
                 nova_senha = st.text_input("Senha inicial", type="password")
-                op_mun = list(MUNICIPIOS_SUGERIDOS.keys()) + ["Outro município"]
-                mun_escolhido = st.selectbox("Município permitido", op_mun)
-
-            if mun_escolhido == "Outro município":
-                m_nome_custom = st.text_input("Nome do outro município")
-                m_slug_custom = st.text_input("Slug na API TCE-SP (ex: capela-do-alto)")
-            else:
-                m_nome_custom = mun_escolhido
-                m_slug_custom = MUNICIPIOS_SUGERIDOS[mun_escolhido]
-
+                mun_escolhido = st.selectbox("Município permitido", list(MUNICIPIOS.keys()))
             if st.form_submit_button("Cadastrar usuário externo", type="primary"):
                 ok, msg = criar_usuario_externo(
-                    novo_login, novo_nome, nova_senha, m_nome_custom, m_slug_custom
+                    novo_login, novo_nome, nova_senha, mun_escolhido, MUNICIPIOS[mun_escolhido]["ibge"]
                 )
                 if ok:
                     st.success(msg)
                 else:
                     st.error(msg)
-
         st.divider()
-        st.subheader("Usuários cadastrados")
-        df_users = listar_usuarios()
-        st.dataframe(df_users.drop(columns=["id"], errors="ignore"), use_container_width=True)
-
-        if not df_users.empty:
-            externos = df_users[df_users["Perfil"] == "externo"]
-            if not externos.empty:
-                sel_id = st.selectbox(
-                    "Ativar / Desativar acesso externo",
-                    options=externos["id"].tolist(),
-                    format_func=lambda i: f"{externos.loc[externos['id']==i, 'Login'].values[0]} ({externos.loc[externos['id']==i, 'Status'].values[0]})",
-                )
-                ca, cb = st.columns(2)
-                if ca.button("Ativar usuário"):
-                    alternar_status_usuario(int(sel_id), True)
-                    st.rerun()
-                if cb.button("Desativar usuário"):
-                    alternar_status_usuario(int(sel_id), False)
-                    st.rerun()
+        st.dataframe(listar_usuarios().drop(columns=["id"], errors="ignore"), use_container_width=True)
 
     elif menu == "🔐 Minha Senha":
         st.subheader("Alterar minha senha de acesso")
