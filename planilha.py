@@ -1,12 +1,13 @@
 """Cópias de conferência dos anexos do MDF 15. Somente células identificadas."""
 
 import io
+import json
 import re
 import unicodedata
 from pathlib import Path
 
 import pandas as pd
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
 
 from complementos import grupos, indicadores
@@ -25,6 +26,13 @@ def chave(s):
 
 def linha(s, x, idx):
     code = x.cod_conta
+    if idx == 5:
+        if x.conta.startswith("Transferências da LC nº 61/1989"):
+            return 32
+        if x.conta.startswith("Compensações Financ. entre Regimes Previdência"):
+            return 38
+        if "agentes comunitários de saúde" in x.conta.lower():
+            return 45
     if idx == 1:
         if "MetaDeResultadoPrimario" in code:
             return 91
@@ -64,6 +72,17 @@ def linha(s, x, idx):
 
 def coluna(idx, c):
     c = c.upper()
+    if idx == 6:
+        for j, letra in enumerate("ABCDEFGHIJKL"):
+            if (
+                re.search(r"\(" + letra + r"\)$", c)
+                and "=" not in c
+                or re.search(r"\b" + letra + r"\s*=", c)
+            ):
+                return chr(66 + j)
+        return None
+    if idx == 5 and c.startswith("PREVISÃO"):
+        return "O"
     if idx == 0:
         mapa = {
             "PREVISÃO INICIAL": "B",
@@ -132,17 +151,64 @@ def arquivo(p, k, poder):
         "fundeb": 2,
         "saude": 3,
         "pessoal": 4,
+        "rcl": 5,
+        "rp": 6,
     }.get(k)
     if idx is None or p["ano"] != 2026:
         return
     rgf = idx == 4
-    n = [1, 6, 8, 12, 1][idx]
+    n = [1, 6, 8, 12, 1, 3, 7][idx]
     if idx in [2, 3] and not p.get("anexos", {}).get(n):
         return
-    w = load_workbook(
-        Path(__file__).parent / "modelos" / ("IV.xlsx" if rgf else "III.xlsx")
-    )
-    s = w.worksheets[0 if rgf else idx]
+    if idx in (5, 6):
+        from openpyxl.styles import Alignment, Font, PatternFill
+        from openpyxl.utils import get_column_letter
+
+        ref = json.loads(
+            (Path(__file__).parent / "modelos" / "municipais.json").read_text("utf8")
+        )[idx - 5]
+        w = Workbook()
+        s = w.active
+        s.title = ref["title"]
+        for r in ref["rows"]:
+            s.append(r)
+        for merge in ref["merges"]:
+            s.merge_cells(merge)
+        if idx == 5:
+            for j in range(12):
+                s.cell(12, j + 2).value = mes(f"<MR-{11 - j}>", p, k)
+            s["O12"] = str(p["ano"])
+        else:
+            for col in ("C", "H"):
+                s[col + "12"] = f"Em 31 de dezembro de {p['ano'] - 1}"
+        for j in range(1, s.max_column + 1):
+            s.column_dimensions[get_column_letter(j)].width = 62 if j == 1 else 19
+        for i, row in enumerate(s.rows, 1):
+            header = i <= (12 if idx == 5 else 15)
+            s.row_dimensions[i].height = 36 if header or i >= 41 else 24
+            for cell in row:
+                cell.alignment = Alignment(
+                    wrap_text=True,
+                    vertical="center",
+                    horizontal="center"
+                    if header
+                    else "left"
+                    if cell.column == 1
+                    else "right",
+                )
+                cell.font = Font(name="Arial", size=10, bold=header)
+                if header:
+                    cell.fill = PatternFill("solid", fgColor="DDEBF7")
+        s.sheet_properties.pageSetUpPr.fitToPage = True
+        s.page_setup.orientation = "landscape"
+        s.page_setup.fitToWidth = 1
+        s.page_setup.fitToHeight = 1
+        s.page_setup.paperSize = s.PAPERSIZE_A3
+    else:
+        w = load_workbook(
+            Path(__file__).parent / "modelos" / ("IV.xlsx" if rgf else "III.xlsx")
+        )
+        s = w.worksheets[0 if rgf else idx]
     for tab in list(w):
         if tab != s:
             w.remove(tab)
@@ -155,9 +221,17 @@ def arquivo(p, k, poder):
             s.cell(14, j + 2).value = mes(f"<MR-{11 - j}>", p, k)
     s["A8" if rgf else "A7"] = periodo(p, k)
     marcar_planilha(s, "A2")
-    s.print_area = ["A2:L205", "A2:H140", "A2:K221", "A2:O147", "A2:O50"][idx]
+    s.print_area = [
+        "A2:L205",
+        "A2:H140",
+        "A2:K221",
+        "A2:O147",
+        "A2:O50",
+        "A2:O49",
+        "A2:M24",
+    ][idx]
     s.print_title_rows = "2:8" if rgf else "2:7"
-    s[f"A{[121, 139, 210, 144, 48][idx]}"] = (
+    s[f"A{[121, 139, 210, 144, 48, 48, 23][idx]}"] = (
         "FONTE: "
         + ("Valores informados pelo usuário" if idx in [2, 3] else "Siconfi / STN")
         + " • VS Con • Cópia para conferência. Campos vazios sem correspondência ou sem dados."
@@ -173,7 +247,9 @@ def arquivo(p, k, poder):
         df = anexo(p["df_rgf_" + poder.lower()] if rgf else p["df_rreo"], n)
         mapa = {}
         pendentes = []
-        for code, group in df.groupby("cod_conta", sort=False):
+        if idx == 6:
+            df = df.drop_duplicates(subset=["conta", "coluna", "valor"])
+        for code, group in df.groupby("conta" if idx == 6 else "cod_conta", sort=False):
             i = linha(s, group.iloc[0], idx)
             for x in group.itertuples():
                 c = coluna(idx, x.coluna)
@@ -203,6 +279,10 @@ def arquivo(p, k, poder):
                         .replace("<Exercício>", "2026")
                         .replace("<Bimestre>", periodo(p, k))
                     )
+    for row in s:
+        for cel in row:
+            if isinstance(cel.value, str) and "<EXERCÍCIO ANTERIOR>" in cel.value:
+                cel.value = cel.value.replace("<EXERCÍCIO ANTERIOR>", str(p["ano"] - 1))
     buf = io.BytesIO()
     w.save(buf)
     return buf.getvalue()

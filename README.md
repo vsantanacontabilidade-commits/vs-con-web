@@ -18,9 +18,13 @@ Em **Cadastrar-se**, informe nome, usuário, município e senha. O administrador
 
 Em **Alterar senha**, informe usuário, senha atual e a nova senha duas vezes. Se houver segundo fator administrativo, informe o código. A troca invalida as sessões anteriores. Volte a **Entrar**. A troca exige a senha atual e respeita o bloqueio de tentativas.
 
+## Planilha de resultados
+
+Em **Painel → Origem dos dados → Planilha de resultados**, selecione município, exercício e mês. Recalcule e salve o XLSX antes de importar. O sistema procura a aba do município com o quadro mensal de quatro cenários, no leiaute de outubro. Ele lê os saldos salvos no arquivo e confere a liquidez. As projeções e premissas vêm da planilha. O quadro gerencial em A3 pode ser visualizado, impresso ou baixado em PDF. As demais abas não compõem o PDF. A planilha do cliente não integra este repositório.
+
 ## Consultas e impressão
 
-Escolha município, exercício, bimestre e periodicidade do RGF. Consulte os dados oficiais. O período do RGF é o último quadrimestre ou semestre completo até aquele bimestre no exercício. A periodicidade deve corresponder à adotada pelo ente. O painel informa ausências. O botão de atualização refaz as consultas. Em **Relatórios**, escolha o tema. **Impressão** mantém a seleção e prepara o PDF A4. Selecione o Poder no relatório de pessoal.
+Escolha município, exercício, bimestre e periodicidade do RGF. Consulte os dados oficiais. O período do RGF é o último quadrimestre ou semestre completo até aquele bimestre no exercício. A periodicidade deve corresponder à adotada pelo ente. O painel informa ausências. O botão de atualização refaz as consultas. Em **Relatórios**, escolha o tema. **Impressão** mantém a seleção e prepara o PDF. Selecione o Poder no relatório de pessoal.
 
 Em **Consultar dados oficiais**, o sistema busca receitas e despesas mensais no Portal da Transparência Municipal do TCE-SP até o fim do bimestre. Em **Relatórios**, selecione **Execução da Receita** ou **Execução da Despesa** e escolha **TCE-SP** em **Fonte da execução**. Confira os meses recebidos em **Painel**. Use **Buscar meses pendentes no TCE-SP** para completar uma consulta parcial. Ao importar um retorno do portal, confira o município e o exercício. As fontes permanecem separadas para evitar duplicidade.
 
@@ -39,7 +43,7 @@ Em **Impressão**, escolha o relatório e a fonte aplicável. Em **Ação de imp
 | Pessoal | RGF 1 por Poder, com evolução mensal, RCL ajustada e limites declarados. |
 | RCL e restos a pagar | RREO 3 e 7. |
 
-O PDF individual é uma adaptação para consulta. O Excel de 2026 preserva os quadros municipais da STN para os anexos 1, 6, 8 e 12 do RREO e 1 do RGF. Ele reúne o anexo de referência, inclusive quando dois temas usam o mesmo quadro. Projeções e fluxo financeiro são demonstrativos gerenciais. Verifique as lacunas e a aba **Conferir**, quando presente, antes de usar os dados. Os arquivos não substituem a publicação assinada do ente.
+O PDF individual é uma adaptação para consulta. Para 2026, **Formato do PDF → Anexo completo • MDF 15** apresenta as tabelas municipais em A3 paisagem. O Excel e o PDF seguem os quadros dos anexos 1, 3, 6, 7, 8 e 12 do RREO e 1 do RGF. O leiaute de impressão foi adaptado para a leitura com a marca VS. Os anexos 8 e 12 exigem os respectivos complementos. Ele reúne o anexo de referência, inclusive quando dois temas usam o mesmo quadro. Projeções e fluxo financeiro são demonstrativos gerenciais. Verifique as lacunas e a aba **Conferir**, quando presente, antes de usar os dados. Os arquivos não substituem a publicação assinada do ente.
 
 Os anexos complementares usam os modelos de entrada do próprio sistema. Transcreva apenas dados publicados, em reais e pontos percentuais, sem fórmulas. As importações permanecem na sessão e são descartadas na mudança de referência. O carregamento de XML, CSV e outras planilhas para conferência não alimenta os indicadores automaticamente.
 

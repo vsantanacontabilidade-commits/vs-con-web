@@ -17,7 +17,9 @@ from defusedxml import ElementTree as ET
 import acesso as auth
 import audesp
 import fiscal as f
+import mdf_pdf
 import previa
+import resultados
 import tcesp
 from complementos import importar, modelo
 from impressao import mes, numero, periodo
@@ -849,9 +851,25 @@ def visualizar(p, impressao):
         + ("_TCESP" if escolha == "TCE-SP" else "")
         + f"_{k}.pdf"
     )
-    previa.opcoes(p, k, r, nome, acao if impressao else "Consulta")
+    original = None if x or escolha == "TCE-SP" else arquivo(p, k, poder)
+    formato = None
+    if original:
+        formato = st.selectbox(
+            "Formato do PDF", ["Anexo completo • MDF 15", "Relatório individual"]
+        )
+    if formato and formato.startswith("Anexo"):
+        st.caption(
+            "O anexo completo segue a estrutura municipal do MDF. Confira campos vazios e eventuais pendências antes de usar."
+        )
+        previa.exibir(
+            mdf_pdf.gerar(original, p, k, poder),
+            nome[:-4] + "_MDF.pdf",
+            acao if impressao else "Consulta",
+            "A3",
+        )
+    else:
+        previa.opcoes(p, k, r, nome, acao if impressao else "Consulta")
     if impressao:
-        original = None if x or escolha == "TCE-SP" else arquivo(p, k, poder)
         if original:
             st.download_button(
                 "Baixar anexo em Excel • modelo MDF 15",
@@ -859,7 +877,7 @@ def visualizar(p, impressao):
                 file_name=nome[:-4] + ".xlsx",
             )
             st.caption(
-                "O Excel reúne o anexo de referência. Confira os campos vazios e a aba Conferir, se houver. O PDF individualiza o tema escolhido."
+                "O Excel reúne o anexo de referência. Confira os campos vazios e a aba Conferir, se houver."
             )
         if incompleto:
             cobertura(p)
@@ -878,6 +896,49 @@ def visualizar(p, impressao):
         )
     if incompleto:
         cobertura(p)
+
+
+def quadro_resultados(area, nome, ibge, ano, m):
+    st.subheader("Execução orçamentária e projeção financeira")
+    codigo = f"{ibge}_{ano}_{m:02d}"
+    quadros = st.session_state.setdefault("quadros", {})
+    if area == "Painel":
+        st.caption(
+            "Use a planilha de resultados com quatro cenários, no padrão do quadro de outubro. Recalcule e salve no Excel antes de importar. Apenas o quadro selecionado fica nesta sessão."
+        )
+        arq = st.file_uploader(
+            "Planilha de resultados",
+            type=["xlsx"],
+            key="resultado" + codigo,
+            max_upload_size=10,
+        )
+        if arq and st.button("Gerar quadro de resultados", type="primary"):
+            quadros.pop(codigo, None)
+            try:
+                quadros[codigo] = resultados.gerar(arq.getvalue(), nome, ano, m)
+            except ValueError as exc:
+                st.error(
+                    str(exc)
+                    if str(exc).startswith(
+                        ("Planilha", "Confira", "Quadro", "Use", "Há")
+                    )
+                    else "Confira os campos e as fórmulas do arquivo."
+                )
+            except Exception:
+                st.error("Não foi possível ler a planilha. Confira o formato XLSX.")
+    if codigo not in quadros:
+        if area != "Painel":
+            st.info("Importe a planilha de resultados no Painel para esta competência.")
+        return
+    if area == "Painel" and st.button("Remover quadro"):
+        del quadros[codigo]
+        st.rerun()
+    acao = (
+        st.selectbox("Ação de impressão", ["Visualizar", "Gerar em PDF"])
+        if area == "Impressão"
+        else "Visualizar"
+    )
+    previa.exibir(quadros[codigo], f"VS_{codigo}_Resultados.pdf", acao, "A3")
 
 
 def main():
@@ -943,7 +1004,12 @@ def main():
         st.subheader(area)
         auth.senha(user)
         return
-    origens = ["Consultas oficiais", "XML AUDESP", "Inclusão manual"]
+    origens = [
+        "Consultas oficiais",
+        "XML AUDESP",
+        "Inclusão manual",
+        "Planilha de resultados",
+    ]
     origem = st.radio(
         "Origem dos dados",
         origens,
@@ -976,6 +1042,9 @@ def main():
             format_func=lambda m: tcesp.MESES[m - 1].capitalize(),
         )
         ss.mes_ativo = m
+        if origem == "Planilha de resultados":
+            quadro_resultados(area, nome, ibge, ano, m)
+            return
         p = dict(
             ibge=ibge,
             mun_nome=nome,

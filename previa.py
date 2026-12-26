@@ -38,6 +38,11 @@ def opcoes(p, k, r, nome, acao):
         st.session_state.pdf_atual = imprimir(p, k, r)
         st.session_state.arquivo_atual = chave
     data = st.session_state.pdf_atual
+    exibir(data, nome, acao)
+
+
+def exibir(data, nome, acao, formato="A4"):
+    chave = hashlib.sha256(data).hexdigest()
     if acao == "Visualizar":
         with _lock, pdfium.PdfDocument(data) as doc:
             quantidade = len(doc)
@@ -55,7 +60,7 @@ def opcoes(p, k, r, nome, acao):
         st.image(
             imagem,
             width="stretch",
-            caption=f"Página {pagina} de {quantidade} • A4 paisagem",
+            caption=f"Página {pagina} de {quantidade} • {formato} paisagem",
         )
     baixar, imprimir_col = st.columns(2)
     baixar.download_button(
@@ -86,7 +91,9 @@ def opcoes(p, k, r, nome, acao):
           const style = doc.createElement("style");
           style.textContent = "@page{size:A4 landscape;margin:0}body{margin:0}img{display:block;width:100%;height:209mm;object-fit:contain;break-after:page}img:last-child{break-after:auto}";
           doc.head.appendChild(style);
-          const pages = """
+          const pages = """.replace("A4 landscape", formato + " landscape").replace(
+                "209mm", "296mm" if formato == "A3" else "209mm"
+            )
             + str(paginas)
             + """;
           await Promise.all(pages.map(src => {
