@@ -22,6 +22,14 @@ Em **Alterar senha**, informe usuário, senha atual e a nova senha duas vezes. S
 
 Em **Relatórios → Origem dos dados → Planilha de resultados**, selecione município, exercício e mês. Recalcule e salve o XLSX antes de importar. O sistema procura a aba do município com o quadro mensal de quatro cenários, no leiaute de outubro. Ele lê os saldos salvos no arquivo e confere a liquidez. As projeções e premissas vêm da planilha. O quadro gerencial em A3 pode ser visualizado, impresso ou baixado em PDF. As demais abas não compõem o PDF. A planilha do cliente não integra este repositório.
 
+## Seleção de vários quadros
+
+Em **Relatórios** ou **Impressão**, ative **Selecionar vários quadros**. Marque os temas individualmente, use **Marcar todos** ou **Limpar seleção**. A lista acompanha a origem escolhida. A planilha de resultados já gera um quadro único com os quatro cenários.
+
+Após consultar ou incluir os dados, escolha **Gerar PDF da seleção** para visualizar e baixar um único PDF A4 na ordem do menu ou **Imprimir seleção**. A lista de quadros sem dados aparece antes da impressão. Se houver ausências, confira e use **Imprimir** para prosseguir com os disponíveis. Os quadros individuais mantêm a identificação da fonte, da competência e a numeração própria. Para o leiaute de anexo MDF em A3, use a seleção individual.
+
+Se marcar pessoal ou RGF, confira a periodicidade e o Poder. O sistema consulta o último período completo até o fim do intervalo selecionado. O RREO e o RGF incluem todos os anexos disponíveis na respectiva declaração e podem repetir informações dos temas individuais.
+
 ## Consultas e impressão
 
 O sistema abre em **Relatórios**. Para ver os principais saldos em uma tabela, escolha **Resumo da execução orçamentária**. Escolha município e exercício. Em **Relatórios** ou **Impressão**, selecione o relatório desejado. Use **Alterar período** para ajustar o intervalo da consulta geral. A consulta usa o último mês de cada bimestre como encerramento do intervalo.

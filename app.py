@@ -18,6 +18,7 @@ import acesso as auth
 import audesp
 import dados_abertos as abertos
 import fiscal as f
+import lote
 import mdf_pdf
 import previa
 import resultados
@@ -214,26 +215,28 @@ def comunidade(area, nome, ibge):
         )
         return
     st.write(f"**{nome} • Janeiro a {tcesp.MESES[m - 1]} de {ano}**")
-    k = st.selectbox(
-        "Selecione o relatório",
-        ["aud", "rec", "des"],
-        format_func={
-            "aud": "Resumo da execução mensal",
-            "rec": "Execução da Receita",
-            "des": "Execução da Despesa",
-        }.get,
-    )
-    r = abertos.quadro(vals, k)
-    if not r[2]:
-        st.info("Indicadores indisponíveis para este relatório.")
-        return
     p = dict(
         ano=ano,
+        mes=m,
         mun_nome=nome,
         ibge=ibge,
         independente=True,
         local={"mes": m, "origem": "Transparência SP / transparenciasp.com.br"},
     )
+    opcoes = {
+        "aud": "Resumo da execução mensal",
+        "rec": "Execução da Receita",
+        "des": "Execução da Despesa",
+    }
+    marcados = lote.selecionar(opcoes, "comunidade")
+    if marcados is not None:
+        lote.emitir(p, marcados, comunidade=vals)
+        return
+    k = st.selectbox("Selecione o relatório", list(opcoes), format_func=opcoes.get)
+    r = abertos.quadro(vals, k)
+    if not r[2]:
+        st.info("Indicadores indisponíveis para este relatório.")
+        return
     if area != "Impressão":
         tabela = r[2][0][1].copy()
         tabela["Valor (R$)"] = tabela["Valor (R$)"].map(numero)
@@ -779,12 +782,15 @@ def fontes(p, ctx):
 
 
 def selecionar_relatorio(independente, impressao):
-    st.subheader("Impressão individual" if impressao else "Relatórios")
+    st.subheader("Impressão" if impressao else "Relatórios")
     opcoes = (
         {**{k: f.REL[k] for k in audesp.OPCOES}, "aud": "Resumo da execução mensal"}
         if independente
         else f.REL
     )
+    marcados = lote.selecionar(opcoes, st.session_state.origem_ativa)
+    if marcados is not None:
+        return marcados
     keys = list(opcoes)
     ultimo = st.session_state.get("ultimo", "rec")
     k = st.selectbox(
@@ -802,6 +808,9 @@ def visualizar(p, impressao, k=None, poder="E"):
     independente = p.get("independente", False)
     if k is None:
         k = selecionar_relatorio(independente, impressao)
+    if isinstance(k, tuple):
+        lote.emitir(p, k, comparar=comparativo)
+        return
     if impressao:
         acao = st.selectbox("Ação de impressão", ["Visualizar", "Gerar em PDF"])
     escolha = None
@@ -1326,7 +1335,8 @@ def main():
                 fontes(p, ctx)
     with resultado:
         if (
-            p.get("consultado")
+            (isinstance(k, tuple) and bool(k) and set(k) <= {"rgf", "pessoal"})
+            or p.get("consultado")
             or p["locais"]
             or p["anexos"]
             or p.get("rcl_tce") is not None

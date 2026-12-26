@@ -41,7 +41,7 @@ def opcoes(p, k, r, nome, acao):
     exibir(data, nome, acao)
 
 
-def exibir(data, nome, acao, formato="A4"):
+def exibir(data, nome, acao, formato="A4", *, imprimir_agora=False):
     chave = hashlib.sha256(data).hexdigest()
     if acao == "Visualizar":
         with _lock, pdfium.PdfDocument(data) as doc:
@@ -72,9 +72,33 @@ def exibir(data, nome, acao, formato="A4"):
         width="stretch",
         on_click="ignore",
     )
-    if imprimir_col.button("Imprimir", width="stretch", key="print_" + chave):
+    if (
+        imprimir_col.button("Imprimir", width="stretch", key="print_" + chave)
+        or imprimir_agora
+    ):
         with _lock, pdfium.PdfDocument(data) as doc:
             total = len(doc)
+        if total > 10:
+            # Evita converter dezenas de páginas em bitmaps de alta resolução.
+            pdf64 = base64.b64encode(data).decode("ascii")
+            st.caption("Se a impressão não abrir, baixe o PDF e use Ctrl + P.")
+            st.html(
+                """<script>
+            (() => {
+            const bytes=Uint8Array.from(atob('"""
+                + pdf64
+                + """'), c=>c.charCodeAt(0));
+            const url=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
+            const frame=document.createElement("iframe");
+            frame.style.cssText="position:fixed;width:1px;height:1px;bottom:0;right:0;border:none";
+            frame.onload=()=>setTimeout(()=>{frame.contentWindow.focus();frame.contentWindow.print()},500);
+            frame.src=url;
+            document.body.appendChild(frame);
+            setTimeout(()=>{frame.remove();URL.revokeObjectURL(url)},300000);
+            })();</script>""",
+                unsafe_allow_javascript=True,
+            )
+            return
         paginas = [
             base64.b64encode(renderizar(data, i)[0]).decode("ascii")
             for i in range(total)
