@@ -783,3 +783,5 @@ def main() -> None:
                 else:
                     st.error("As senhas devem coincidir e ter no mínimo 6 caracteres.")
         return
+if __name__ == "__main__":
+    main()
