@@ -34,7 +34,7 @@ LOGO_CANDIDATES = [
 
 SICONFI_BASE = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt"
 TCESP_API_BASE = "https://transparencia.tce.sp.gov.br/api/json"
-HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/7.1"}
+HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/7.2"}
 
 MUNICIPIOS = {
     "Araçoiaba da Serra": {"ibge": "3502903", "slug": "aracoiaba-da-serra", "audesp": "6157"},
@@ -56,6 +56,23 @@ BIMESTRES_LABEL = {
     6: "6º Bimestre (Nov–Dez)",
 }
 
+MENUS_OPCOES = [
+    "Execução da Receita",
+    "Execução da Despesa",
+    "Resultado Primário",
+    "Resultado Nominal",
+    "Receita Projetada",
+    "Despesa Projetada",
+    "Relatório Financeiro",
+    "Projeção Financeira",
+    "Despesa com Pessoal",
+    "Despesa com Ensino",
+    "Despesa com o FUNDEB",
+    "Despesa com ETI",
+    "Receita Corrente Liquida",
+    "Restos a Pagar",
+]
+
 MAPA_COLUNAS_TCE = {
     "orgao": "Órgão",
     "mes": "Mês",
@@ -65,6 +82,7 @@ MAPA_COLUNAS_TCE = {
     "nm_fornecedor": "Fornecedor / Credor",
     "dt_emissao_despesa": "Data Emissão",
     "vl_despesa": "Valor (R$)",
+    "vl_arrecadacao": "Arrecadação (R$)",
     "competencia": "Competência",
 }
 
@@ -106,12 +124,13 @@ def formatar_tabela_tce(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df
     out = df.drop(columns=["valor_num"], errors="ignore").copy()
-    if "vl_despesa" in out.columns:
-        nums = pd.to_numeric(
-            out["vl_despesa"].astype(str).str.replace(".", "", regex=False).str.replace(",", ".", regex=False),
-            errors="coerce",
-        )
-        out["vl_despesa"] = nums.apply(lambda v: f"R$ {brl(v)}" if pd.notna(v) else "—")
+    for col in ("vl_despesa", "vl_arrecadacao"):
+        if col in out.columns:
+            nums = pd.to_numeric(
+                out[col].astype(str).str.replace(".", "", regex=False).str.replace(",", ".", regex=False),
+                errors="coerce",
+            )
+            out[col] = nums.apply(lambda v: f"R$ {brl(v)}" if pd.notna(v) else "—")
     return out.rename(columns={k: v for k, v in MAPA_COLUNAS_TCE.items() if k in out.columns})
 
 
@@ -291,17 +310,17 @@ def regra_ipca_confiatta(ipca: Optional[float]) -> Optional[float]:
     return 1.5 if ipca < 1.5 else (3.0 if ipca <= 4.5 else 4.5)
 
 
-def filtrar_despesas_tcesp(df_desp: pd.DataFrame, termos: list[str]) -> pd.DataFrame:
-    if df_desp.empty:
+def filtrar_tcesp(df: pd.DataFrame, termos: list[str]) -> pd.DataFrame:
+    if df.empty:
         return pd.DataFrame()
-    cols = [c for c in df_desp.columns if c not in ("valor_num", "vl_despesa")]
+    cols = [c for c in df.columns if c not in ("valor_num", "vl_despesa", "vl_arrecadacao")]
     if not cols:
         return pd.DataFrame()
-    blob = df_desp[cols].astype(str).agg(" | ".join, axis=1).str.lower()
-    mask = pd.Series(False, index=df_desp.index)
+    blob = df[cols].astype(str).agg(" | ".join, axis=1).str.lower()
+    mask = pd.Series(False, index=df.index)
     for t in termos:
         mask = mask | blob.str.contains(t.lower(), na=False)
-    return df_desp[mask].copy()
+    return df[mask].copy()
 
 
 def extrair_valor(df: pd.DataFrame, anexo: str, conta_contem: str, coluna_contem: str) -> Optional[float]:
@@ -326,7 +345,13 @@ def extrair_todos_indicadores(df_rreo: pd.DataFrame, df_rgf_e: pd.DataFrame, df_
     rec_acum = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS RECEITAS", "Até o Bimestre")
     desp_bim = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS DESPESAS", "DESPESAS EMPENHADAS NO BIMESTRE")
     desp_acum = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS DESPESAS", "DESPESAS EMPENHADAS ATÉ O BIMESTRE")
+    desp_liq_acum = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS DESPESAS", "DESPESAS LIQUIDADAS ATÉ O BIMESTRE")
     desp_pagas_acum = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS DESPESAS", "DESPESAS PAGAS ATÉ O BIMESTRE")
+    rcl_acum = extrair_valor(df_rreo, "Anexo 03", "RECEITA CORRENTE LÍQUIDA", "Até o Bimestre")
+    if rcl_acum is None:
+        rcl_acum = extrair_valor(df_rreo, "Anexo 03", "RECEITA CORRENTE LÍQUIDA", "")
+    rp_proc = extrair_valor(df_rreo, "Anexo 07", "TOTAL", "PROCESSADOS")
+    rp_nao_proc = extrair_valor(df_rreo, "Anexo 07", "TOTAL", "NÃO PROCESSADOS")
     ensino_pct = extrair_valor(df_rreo, "Anexo 08", "MÍNIMO ANUAL DE 25%", "PERCENTUAL") or extrair_valor(df_rreo, "Anexo 08", "APLICAÇÃO EM MDE", "PERCENTUAL")
     saude_pct = extrair_valor(df_rreo, "Anexo 12", "PERCENTUAL DE APLICAÇÃO EM AÇÕES E SERVIÇOS PÚBLICOS DE SAÚDE", "") or extrair_valor(df_rreo, "Anexo 12", "15%", "")
     pessoal_exec = extrair_valor(df_rgf_e, "Anexo 01", "DESPESA TOTAL COM PESSOAL - DTP", "% sobre a RCL Ajustada")
@@ -339,13 +364,17 @@ def extrair_todos_indicadores(df_rreo: pd.DataFrame, df_rgf_e: pd.DataFrame, df_
         "rec_acum": rec_acum,
         "desp_bim": desp_bim,
         "desp_acum": desp_acum,
+        "desp_liq_acum": desp_liq_acum,
         "desp_pagas_acum": desp_pagas_acum,
+        "rcl_acum": rcl_acum,
+        "rp_proc": rp_proc,
+        "rp_nao_proc": rp_nao_proc,
         "res_orc_bim": (rec_bim - desp_bim) if (rec_bim is not None and desp_bim is not None) else None,
         "res_orc_acum": res_orc_acum,
         "res_fin_exec": res_fin_exec,
         "prim_acima_acum": extrair_valor(df_rreo, "Anexo 06", "RESULTADO PRIMÁRIO - Acima da Linha", "Até o Bimestre"),
-        "nom_acima_acum": extrair_valor(df_rreo, "Anexo 06", "RESULTADO NOMINAL - Acima da Linha", "Até o Bimestre"),
         "prim_abaixo_acum": extrair_valor(df_rreo, "Anexo 06", "RESULTADO PRIMÁRIO - Abaixo da Linha", "Até o Bimestre"),
+        "nom_acima_acum": extrair_valor(df_rreo, "Anexo 06", "RESULTADO NOMINAL - Acima da Linha", "Até o Bimestre"),
         "nom_abaixo_acum": extrair_valor(df_rreo, "Anexo 06", "RESULTADO NOMINAL - Abaixo da Linha", "Até o Bimestre"),
         "saude_pct": saude_pct,
         "ensino_pct": ensino_pct,
@@ -415,7 +444,6 @@ st.markdown(
       .vs-card-kpi .rotulo { font-size: 11px; text-transform: uppercase; color: #64748B; font-weight: 700; }
       .vs-card-kpi .valor { font-size: 25px; font-weight: 800; color: #0B1F3A; margin-top: 6px; }
       .vs-card-kpi .sub { font-size: 12px; color: #64748B; margin-top: 4px; }
-      .vs-titulo-secao { font-size: 13px; font-weight: 700; color: #0B1F3A; text-transform: uppercase; border-left: 4px solid #1B365D; padding-left: 10px; margin: 20px 0 10px; }
       .vs-tabela { width: 100%; border-collapse: collapse; background: #FFF; border: 1px solid #E2E8F0; border-radius: 12px; overflow: hidden; margin-bottom: 16px; }
       .vs-tabela th { background: #F8FAFC; color: #0B1F3A; text-align: left; padding: 11px 14px; font-size: 11.5px; border-bottom: 1px solid #CBD5E1; }
       .vs-tabela td { padding: 10px 14px; border-bottom: 1px solid #F1F5F9; font-size: 13px; }
@@ -450,6 +478,99 @@ def tela_login() -> None:
                     st.rerun()
                 else:
                     st.error("Usuário ou senha inválidos.")
+
+
+def render_menu_selecionado(menu_sel: str, ind: dict, df_desp: pd.DataFrame, df_rec: pd.DataFrame, ipca: Optional[float]) -> None:
+    fator_proj = 1.0 + (regra_ipca_confiatta(ipca) or 3.0) / 100.0
+    rec_base = float(ind["rec_acum"] if ind["rec_acum"] is not None else (df_rec["valor_num"].sum() if not df_rec.empty else 0.0))
+    desp_base = float(ind["desp_acum"] if ind["desp_acum"] is not None else (df_desp["valor_num"].sum() if not df_desp.empty else 0.0))
+
+    if menu_sel == "Execução da Receita":
+        st.table(pd.DataFrame([
+            {"Indicador": "Previsão atualizada anual", "Valor (R$)": brl(ind["rec_prev"])},
+            {"Indicador": "Realizada no bimestre", "Valor (R$)": brl(ind["rec_bim"])},
+            {"Indicador": "Realizada acumulada", "Valor (R$)": brl(ind["rec_acum"])},
+            {"Indicador": "Arrecadação TCE-SP (somatório)", "Valor (R$)": brl(float(df_rec["valor_num"].sum()) if not df_rec.empty else 0.0)},
+        ]))
+        if not df_rec.empty:
+            st.dataframe(formatar_tabela_tce(df_rec), use_container_width=True, hide_index=True)
+
+    elif menu_sel == "Execução da Despesa":
+        st.table(pd.DataFrame([
+            {"Indicador": "Empenhada no bimestre", "Valor (R$)": brl(ind["desp_bim"])},
+            {"Indicador": "Empenhada acumulada", "Valor (R$)": brl(ind["desp_acum"])},
+            {"Indicador": "Liquidada acumulada", "Valor (R$)": brl(ind["desp_liq_acum"])},
+            {"Indicador": "Paga acumulada", "Valor (R$)": brl(ind["desp_pagas_acum"])},
+        ]))
+        if not df_desp.empty:
+            st.dataframe(formatar_tabela_tce(df_desp), use_container_width=True, hide_index=True)
+
+    elif menu_sel == "Resultado Primário":
+        st.table(pd.DataFrame([
+            {"Indicador": "Acima da linha (sem RPPS)", "Valor (R$)": brl(ind["prim_acima_acum"]), "Situação": selo_resultado(ind["prim_acima_acum"])},
+            {"Indicador": "Abaixo da linha (sem RPPS)", "Valor (R$)": brl(ind["prim_abaixo_acum"]), "Situação": selo_resultado(ind["prim_abaixo_acum"])},
+        ]))
+
+    elif menu_sel == "Resultado Nominal":
+        st.table(pd.DataFrame([
+            {"Indicador": "Acima da linha (sem RPPS)", "Valor (R$)": brl(ind["nom_acima_acum"]), "Situação": selo_resultado(ind["nom_acima_acum"])},
+            {"Indicador": "Abaixo da linha (sem RPPS)", "Valor (R$)": brl(ind["nom_abaixo_acum"]), "Situação": selo_resultado(ind["nom_abaixo_acum"])},
+        ]))
+
+    elif menu_sel == "Receita Projetada":
+        st.metric("Receita Projetada (IPCA/Regra)", f"R$ {brl(rec_base * fator_proj)}", delta=pct((fator_proj - 1.0) * 100))
+
+    elif menu_sel == "Despesa Projetada":
+        st.metric("Despesa Projetada (IPCA/Regra)", f"R$ {brl(desp_base * fator_proj)}", delta=pct((fator_proj - 1.0) * 100))
+
+    elif menu_sel == "Relatório Financeiro":
+        saldo_ant = st.number_input("Saldo financeiro anterior (R$)", value=0.0, format="%.2f", key="fin_ant")
+        ing_ex = st.number_input("Entradas extraorçamentárias (R$)", value=0.0, format="%.2f", key="fin_ing")
+        sai_ex = st.number_input("Saídas extraorçamentárias (R$)", value=0.0, format="%.2f", key="fin_sai")
+        saldo_seg = saldo_ant + rec_base + ing_ex - desp_base - sai_ex
+        st.metric("Saldo financeiro para o período seguinte (R$)", f"R$ {brl(saldo_seg)}")
+
+    elif menu_sel == "Projeção Financeira":
+        rec_p = rec_base * fator_proj
+        desp_p = desp_base * fator_proj
+        st.metric("Projeção financeira (Receita − Despesa projetadas)", f"R$ {brl(rec_p - desp_p)}")
+
+    elif menu_sel == "Despesa com Pessoal":
+        st.table(pd.DataFrame([
+            {"Poder": "Executivo (% RCL Ajustada)", "Apurado": pct(ind["pessoal_exec"])},
+            {"Poder": "Legislativo (% RCL Ajustada)", "Apurado": pct(ind["pessoal_leg"])},
+            {"Poder": "Consolidado (% RCL Ajustada)", "Apurado": pct(ind["pessoal_cons"])},
+        ]))
+        df_p = filtrar_tcesp(df_desp, ["folha", "pessoal", "vencimento", "encargo", "rpps"])
+        if not df_p.empty:
+            st.dataframe(formatar_tabela_tce(df_p), use_container_width=True, hide_index=True)
+
+    elif menu_sel == "Despesa com Ensino":
+        st.metric("Aplicação MDE (mínimo 25%)", pct(ind["ensino_pct"]))
+        df_e = filtrar_tcesp(df_desp, ["educação", "educacao", "ensino", "mde", "escola"])
+        if not df_e.empty:
+            st.dataframe(formatar_tabela_tce(df_e), use_container_width=True, hide_index=True)
+
+    elif menu_sel == "Despesa com o FUNDEB":
+        st.table(pd.DataFrame([
+            {"Indicador": "Remuneração 70%", "Apurado": pct(ind["fundeb_70"])},
+            {"Indicador": "Despesa total acumulada", "Apurado": brl(ind["fundeb_total"])},
+        ]))
+        df_f = filtrar_tcesp(df_desp, ["fundeb"])
+        if not df_f.empty:
+            st.dataframe(formatar_tabela_tce(df_f), use_container_width=True, hide_index=True)
+
+    elif menu_sel == "Despesa com ETI":
+        st.metric("Escola em Tempo Integral (ETI)", pct(ind["eti_pct"]))
+
+    elif menu_sel == "Receita Corrente Liquida":
+        st.metric("Receita Corrente Líquida (RCL)", f"R$ {brl(ind['rcl_acum'])}")
+
+    elif menu_sel == "Restos a Pagar":
+        st.table(pd.DataFrame([
+            {"Tipo": "Processados", "Valor (R$)": brl(ind["rp_proc"])},
+            {"Tipo": "Não processados", "Valor (R$)": brl(ind["rp_nao_proc"])},
+        ]))
 
 
 def main() -> None:
@@ -500,7 +621,7 @@ def main() -> None:
                     st.error("As senhas devem coincidir e ter ao menos 6 caracteres.")
         return
 
-    st.markdown('<div class="vs-cabecalho"><div><h1>VS Con — Inteligência Contábil e Gestão Fiscal</h1><p>SICONFI (STN) e TCE-SP / Audesp</p></div><div class="vs-tag-topo">v7.1</div></div>', unsafe_allow_html=True)
+    st.markdown('<div class="vs-cabecalho"><div><h1>VS Con — Inteligência Contábil e Gestão Fiscal</h1><p>SICONFI (STN) e TCE-SP / Audesp</p></div><div class="vs-tag-topo">v7.2</div></div>', unsafe_allow_html=True)
 
     c1, c2, c3, c4 = st.columns([2, 1, 2, 1.5])
     with c1:
@@ -536,9 +657,9 @@ def main() -> None:
             }
 
     pack = st.session_state.get("vs_con_data")
-    aba_rel, aba_xml, aba_fontes, aba_imp = st.tabs(["Relatórios", "Entrada XML / TCE-SP", "Fontes e MSC", "Impressão e Exportação"])
+    aba_menus, aba_xml, aba_fontes, aba_imp = st.tabs(["Menus", "Entrada XML / TCE-SP", "Fontes e MSC", "Impressão e Exportação"])
 
-    with aba_rel:
+    with aba_menus:
         if not pack:
             st.info("Selecione os filtros e clique em **Atualizar Dados Oficiais**.")
         else:
@@ -548,33 +669,8 @@ def main() -> None:
             k1, k2 = st.columns(2)
             k1.markdown(f'<div class="vs-card-kpi"><div class="rotulo">Resultado Orçamentário Acumulado</div><div class="valor">R$ {brl(ind["res_orc_acum"])}</div><div class="sub">Receita realizada − Despesa empenhada</div></div>', unsafe_allow_html=True)
             k2.markdown(f'<div class="vs-card-kpi"><div class="rotulo">Resultado Financeiro da Execução</div><div class="valor">R$ {brl(ind["res_fin_exec"])}</div><div class="sub">Receita realizada − Despesa paga</div></div>', unsafe_allow_html=True)
-            rel = st.selectbox("Relatório", ["Resultados Fiscais", "Saúde (15%)", "Educação (MDE 25%)", "FUNDEB", "Saldo Financeiro", "Pessoal (LRF)"])
-            if rel == "Resultados Fiscais":
-                st.table(pd.DataFrame([
-                    {"Indicador": "Receita prevista", "Valor (R$)": brl(ind["rec_prev"])},
-                    {"Indicador": "Receita realizada", "Valor (R$)": brl(ind["rec_acum"])},
-                    {"Indicador": "Despesa empenhada", "Valor (R$)": brl(ind["desp_acum"])},
-                    {"Indicador": "Despesa paga", "Valor (R$)": brl(ind["desp_pagas_acum"])},
-                ]))
-            elif rel == "Saúde (15%)":
-                df_s = filtrar_despesas_tcesp(df_desp, ["saúde", "saude", "asps", "hospital", "ubs"])
-                st.dataframe(formatar_tabela_tce(df_s), use_container_width=True, hide_index=True)
-            elif rel == "Educação (MDE 25%)":
-                df_e = filtrar_despesas_tcesp(df_desp, ["educação", "educacao", "ensino", "mde", "escola"])
-                st.dataframe(formatar_tabela_tce(df_e), use_container_width=True, hide_index=True)
-            elif rel == "FUNDEB":
-                df_f = filtrar_despesas_tcesp(df_desp, ["fundeb"])
-                st.dataframe(formatar_tabela_tce(df_f), use_container_width=True, hide_index=True)
-            elif rel == "Saldo Financeiro":
-                rec_a = float(ind["rec_acum"] if ind["rec_acum"] is not None else (df_rec["valor_num"].sum() if not df_rec.empty else 0.0))
-                desp_a = float(ind["desp_acum"] if ind["desp_acum"] is not None else (df_desp["valor_num"].sum() if not df_desp.empty else 0.0))
-                saldo_ant = st.number_input("Saldo anterior (R$)", value=0.0)
-                ing_ex = st.number_input("Entradas extraorçamentárias (R$)", value=0.0)
-                sai_ex = st.number_input("Saídas extraorçamentárias (R$)", value=0.0)
-                st.metric("Saldo financeiro final (R$)", brl(saldo_ant + rec_a + ing_ex - desp_a - sai_ex))
-            else:
-                df_p = filtrar_despesas_tcesp(df_desp, ["folha", "pessoal", "vencimento", "encargo"])
-                st.dataframe(formatar_tabela_tce(df_p), use_container_width=True, hide_index=True)
+            menu_sel = st.selectbox("Menus", MENUS_OPCOES)
+            render_menu_selecionado(menu_sel, ind, df_desp, df_rec, pack["ipca_12m"])
 
     with aba_xml:
         arqs = st.file_uploader("Arquivos XML, CSV ou XLSX", type=["xml", "csv", "xlsx"], accept_multiple_files=True)
@@ -602,4 +698,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main()v
