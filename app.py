@@ -1,8 +1,7 @@
 """
-VS Con Web — Sistema de Inteligência Contábil e Gestão Fiscal Municipal
+VS Con Web — Plataforma de Inteligência Contábil e Gestão Fiscal Municipal
 VS Santana Contabilidade LTDA
-Organizado em abas: Painel Geral | Saúde, Ensino, FUNDEB, ETI & Pessoal |
-Entrada XML/TCE-SP | Relatórios por Fonte/MSC | Central de Impressão
+Fontes integradas: SICONFI (STN — RREO/RGF) + API Pública TCE-SP (Despesas/Receitas)
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ import streamlit as st
 # Configurações Gerais
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="VS Con — Inteligência Contábil e Fiscal",
+    page_title="VS Con — Inteligência Contábil e Gestão Fiscal",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -40,7 +39,8 @@ LOGO_CANDIDATES = [
 ]
 
 SICONFI_BASE = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt"
-HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/4.0"}
+TCESP_API_BASE = "https://transparencia.tce.sp.gov.br/api/json"
+HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/6.0"}
 
 MUNICIPIOS = {
     "Araçoiaba da Serra": {"ibge": "3502903", "slug": "aracoiaba-da-serra", "audesp": "6157"},
@@ -82,18 +82,18 @@ def pct(valor: Optional[float]) -> str:
     return f"{valor:,.2f}%".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def badge(texto: str, cor: str) -> str:
-    return f'<span class="vs-badge vs-{cor}">{texto}</span>'
+def selo(texto: str, cor: str) -> str:
+    return f'<span class="vs-selo vs-{cor}">{texto}</span>'
 
 
-def badge_resultado(valor: Optional[float]) -> str:
+def selo_resultado(valor: Optional[float]) -> str:
     if valor is None:
-        return badge("Pendente", "cinza")
+        return selo("Aguardando dados", "cinza")
     if valor > 0:
-        return badge("Superávit", "verde")
+        return selo("Superávit", "verde")
     if valor < 0:
-        return badge("Déficit", "vermelho")
-    return badge("Equilibrado", "azul")
+        return selo("Déficit", "vermelho")
+    return selo("Equilibrado", "azul")
 
 
 # ---------------------------------------------------------------------------
@@ -164,9 +164,10 @@ def listar_usuarios() -> pd.DataFrame:
     with get_conn() as conn:
         return pd.read_sql_query(
             """
-            SELECT id, username AS Login, nome AS Nome, perfil AS Perfil,
-                   municipio_nome AS Município, municipio_ibge AS IBGE,
-                   CASE WHEN ativo = 1 THEN 'Ativo' ELSE 'Inativo' END AS Status
+            SELECT id, username AS Usuário, nome AS Nome,
+                   CASE WHEN perfil = 'admin' THEN 'Administrador' ELSE 'Usuário Externo' END AS Perfil,
+                   municipio_nome AS Município, municipio_ibge AS "Código IBGE",
+                   CASE WHEN ativo = 1 THEN 'Ativo' ELSE 'Inativo' END AS Situação
             FROM usuarios
             ORDER BY perfil ASC, nome ASC
             """,
@@ -196,9 +197,9 @@ def criar_usuario_externo(
                 ),
             )
             conn.commit()
-        return True, f"Usuário '{username}' criado para {municipio_nome}."
+        return True, f"Usuário '{username}' cadastrado com acesso exclusivo a {municipio_nome}."
     except sqlite3.IntegrityError:
-        return False, f"O login '{username}' já existe."
+        return False, f"O usuário '{username}' já está cadastrado."
 
 
 def alterar_senha(user_id: int, nova_senha: str) -> None:
@@ -211,8 +212,18 @@ def alterar_senha(user_id: int, nova_senha: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Coleta SICONFI (RREO / RGF) + IPCA (BCB) + Parser XML Audesp
+# Coleta SICONFI (RREO / RGF) + TCE-SP (API REST Mensal) + IPCA (BCB)
 # ---------------------------------------------------------------------------
+def _normalizar_moeda(serie: pd.Series) -> pd.Series:
+    return pd.to_numeric(
+        serie.astype(str)
+        .str.strip()
+        .str.replace(".", "", regex=False)
+        .str.replace(",", ".", regex=False),
+        errors="coerce",
+    ).fillna(0.0)
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def buscar_rreo(ibge: str, ano: int, bimestre: int) -> pd.DataFrame:
     try:
@@ -253,6 +264,35 @@ def buscar_rgf(ibge: str, ano: int, quadrimestre: int, poder: str = "E") -> pd.D
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
+def buscar_tcesp_periodo(slug: str, ano: int, mes_fim: int) -> dict[str, pd.DataFrame]:
+    resultado: dict[str, pd.DataFrame] = {"despesas": pd.DataFrame(), "receitas": pd.DataFrame()}
+    for tipo in ("despesas", "receitas"):
+        partes = []
+        for m in range(1, mes_fim + 1):
+            url = f"{TCESP_API_BASE}/{tipo}/{slug}/{ano}/{m}"
+            try:
+                r = requests.get(url, headers=HEADERS, timeout=18)
+                if r.status_code == 200:
+                    dados = r.json()
+                    if isinstance(dados, list) and dados:
+                        df_m = pd.DataFrame(dados)
+                        df_m["competencia"] = f"{m:02d}/{ano}"
+                        partes.append(df_m)
+            except Exception:
+                continue
+        if partes:
+            df = pd.concat(partes, ignore_index=True)
+            if "vl_despesa" in df.columns:
+                df["valor_num"] = _normalizar_moeda(df["vl_despesa"])
+            elif "vl_arrecadacao" in df.columns:
+                df["valor_num"] = _normalizar_moeda(df["vl_arrecadacao"])
+            else:
+                df["valor_num"] = 0.0
+            resultado[tipo] = df
+    return resultado
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
 def buscar_ipca_12m() -> Optional[float]:
     try:
         r = requests.get(
@@ -276,6 +316,19 @@ def regra_ipca_confiatta(ipca: Optional[float]) -> Optional[float]:
     return 4.5
 
 
+def filtrar_despesas_tcesp(df_desp: pd.DataFrame, termos: list[str]) -> pd.DataFrame:
+    if df_desp.empty:
+        return pd.DataFrame()
+    col_texto = [c for c in df_desp.columns if c not in ("valor_num", "vl_despesa")]
+    if not col_texto:
+        return pd.DataFrame()
+    blob = df_desp[col_texto].astype(str).agg(" | ".join, axis=1).str.lower()
+    mask = False
+    for t in termos:
+        mask = mask | blob.str.contains(t.lower(), na=False)
+    return df_desp[mask].copy()
+
+
 def extrair_valor(df: pd.DataFrame, anexo: str, conta_contem: str, coluna_contem: str) -> Optional[float]:
     if df.empty:
         return None
@@ -293,14 +346,12 @@ def extrair_valor(df: pd.DataFrame, anexo: str, conta_contem: str, coluna_contem
 
 
 def extrair_todos_indicadores(df_rreo: pd.DataFrame, df_rgf_e: pd.DataFrame, df_rgf_l: pd.DataFrame) -> dict:
-    # Resultados (RREO 01 e 06)
     rec_prev = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS RECEITAS", "PREVISÃO ATUALIZADA")
     rec_bim = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS RECEITAS", "No Bimestre")
     rec_acum = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS RECEITAS", "Até o Bimestre")
     desp_bim = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS DESPESAS", "DESPESAS EMPENHADAS NO BIMESTRE")
     desp_acum = extrair_valor(df_rreo, "Anexo 01", "TOTAL DAS DESPESAS", "DESPESAS EMPENHADAS ATÉ O BIMESTRE")
 
-    # Educação & FUNDEB (RREO 08)
     ensino_pct = extrair_valor(df_rreo, "Anexo 08", "MÍNIMO ANUAL DE 25%", "PERCENTUAL")
     if ensino_pct is None:
         ensino_pct = extrair_valor(df_rreo, "Anexo 08", "APLICAÇÃO EM MDE", "PERCENTUAL")
@@ -308,17 +359,14 @@ def extrair_todos_indicadores(df_rreo: pd.DataFrame, df_rgf_e: pd.DataFrame, df_
     fundeb_total = extrair_valor(df_rreo, "Anexo 08", "TOTAL DAS DESPESAS COM FUNDEB", "Até o Bimestre")
     eti_pct = extrair_valor(df_rreo, "Anexo 08", "Tempo Integral", "PERCENTUAL")
 
-    # Saúde (RREO 12)
     saude_pct = extrair_valor(df_rreo, "Anexo 12", "PERCENTUAL DE APLICAÇÃO EM AÇÕES E SERVIÇOS PÚBLICOS DE SAÚDE", "")
     if saude_pct is None:
         saude_pct = extrair_valor(df_rreo, "Anexo 12", "15%", "")
 
-    # Pessoal (RGF Anexo 01)
     pessoal_exec = extrair_valor(df_rgf_e, "Anexo 01", "DESPESA TOTAL COM PESSOAL - DTP", "% sobre a RCL Ajustada")
     pessoal_leg = extrair_valor(df_rgf_l, "Anexo 01", "DESPESA TOTAL COM PESSOAL - DTP", "% sobre a RCL Ajustada")
     pessoal_cons = (pessoal_exec + pessoal_leg) if (pessoal_exec is not None and pessoal_leg is not None) else None
 
-    # Restos a Pagar (RREO 07)
     rp_proc = extrair_valor(df_rreo, "Anexo 07", "TOTAL", "RESTOS A PAGAR PROCESSADOS")
     rp_nao_proc = extrair_valor(df_rreo, "Anexo 07", "TOTAL", "RESTOS A PAGAR NÃO PROCESSADOS")
 
@@ -348,7 +396,6 @@ def extrair_todos_indicadores(df_rreo: pd.DataFrame, df_rgf_e: pd.DataFrame, df_
 
 
 def ler_xml_audesp(conteudo_bytes: bytes, nome_arquivo: str) -> pd.DataFrame:
-    """Extrai tags contábeis simples de qualquer XML Audesp/Fiorilli."""
     linhas = []
     try:
         root = ET.fromstring(conteudo_bytes)
@@ -367,67 +414,157 @@ def ler_xml_audesp(conteudo_bytes: bytes, nome_arquivo: str) -> pd.DataFrame:
                 if tem_valor and len(registro) >= 3:
                     linhas.append(registro)
     except Exception as e:
-        st.error(f"Erro ao ler XML '{nome_arquivo}': {e}")
+        st.error(f"Erro ao interpretar o arquivo XML '{nome_arquivo}': {e}")
     return pd.DataFrame(linhas)
 
 
-def gerar_excel_bytes(df_rreo: pd.DataFrame, df_rgf_e: pd.DataFrame, df_rgf_l: pd.DataFrame) -> bytes:
+def gerar_excel_bytes(pack: dict) -> bytes:
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        if not df_rreo.empty:
-            df_rreo.to_excel(writer, sheet_name="RREO", index=False)
-        if not df_rgf_e.empty:
-            df_rgf_e.to_excel(writer, sheet_name="RGF_Executivo", index=False)
-        if not df_rgf_l.empty:
-            df_rgf_l.to_excel(writer, sheet_name="RGF_Legislativo", index=False)
+        for nome, df in (
+            ("SICONFI_RREO", pack["df_rreo"]),
+            ("SICONFI_RGF_Executivo", pack["df_rgf_e"]),
+            ("SICONFI_RGF_Legislativo", pack["df_rgf_l"]),
+            ("TCESP_Despesas", pack["tcesp"]["despesas"]),
+            ("TCESP_Receitas", pack["tcesp"]["receitas"]),
+        ):
+            if not df.empty:
+                df.to_excel(writer, sheet_name=nome, index=False)
     buf.seek(0)
     return buf.getvalue()
 
 
 # ---------------------------------------------------------------------------
-# CSS Institucional VS Santana Contabilidade + Impressão A4 limpa
+# Estilo Executivo VS Santana Contabilidade (Azul-Marinho + Cinza Ardósia)
 # ---------------------------------------------------------------------------
 st.markdown(
     """
     <style>
-      .vs-topbar {
-        background: linear-gradient(135deg, #1b365d 0%, #244775 100%);
+      @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+      html, body, [class*="css"] {
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+
+      .stApp {
+        background-color: #f4f6f9;
+      }
+
+      [data-testid="stSidebar"] {
+        background-color: #ffffff;
+        border-right: 1px solid #e2e8f0;
+      }
+
+      .vs-cabecalho {
+        background: linear-gradient(125deg, #0f2544 0%, #1b365d 55%, #264d82 100%);
         color: #ffffff;
-        padding: 18px 24px;
+        padding: 22px 28px;
+        border-radius: 14px;
+        margin-bottom: 18px;
+        box-shadow: 0 6px 20px rgba(15, 37, 68, 0.16);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .vs-cabecalho h1 {
+        margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: #ffffff;
+      }
+      .vs-cabecalho p {
+        margin: 4px 0 0; font-size: 13px; color: #cbd5e1; font-weight: 400;
+      }
+      .vs-tag-topo {
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        padding: 6px 14px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #f1f5f9;
+        white-space: nowrap;
+      }
+
+      .vs-card-kpi {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-top: 4px solid #1b365d;
         border-radius: 12px;
-        margin-bottom: 16px;
+        padding: 16px 20px;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
       }
-      .vs-topbar h1 { margin: 0; font-size: 22px; font-weight: 700; color: #fff; }
-      .vs-topbar p { margin: 4px 0 0; font-size: 13px; color: #cbd5e1; }
-      .vs-section-title {
-        font-size: 15px; font-weight: 700; color: #1b365d;
-        border-bottom: 2px solid #1b365d; padding-bottom: 4px; margin: 16px 0 8px 0;
+      .vs-card-kpi .rotulo {
+        font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
+        color: #64748b; font-weight: 600;
       }
-      .vs-table {
-        width: 100%; border-collapse: collapse; font-size: 13.5px; margin-bottom: 14px;
-        background: #ffffff; border: 1px solid #e2e8f0;
+      .vs-card-kpi .valor {
+        font-size: 22px; font-weight: 700; color: #0f2544;
+        margin-top: 6px; font-variant-numeric: tabular-nums;
       }
-      .vs-table th {
-        background: #f1f5f9; color: #1b365d; text-align: left; padding: 9px 12px;
-        font-weight: 700; border-bottom: 1px solid #cbd5e1;
+      .vs-card-kpi .sub {
+        font-size: 12px; color: #64748b; margin-top: 4px;
       }
-      .vs-table td {
-        padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: #0f172a;
+
+      .vs-titulo-secao {
+        font-size: 14px; font-weight: 700; color: #0f2544;
+        text-transform: uppercase; letter-spacing: 0.04em;
+        border-left: 4px solid #1b365d;
+        padding: 4px 0 4px 10px;
+        margin: 20px 0 10px 0;
       }
-      .vs-num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
-      .vs-badge {
-        display: inline-block; padding: 2px 10px; border-radius: 999px;
-        font-size: 12px; font-weight: 600;
+
+      .vs-tabela {
+        width: 100%; border-collapse: separate; border-spacing: 0;
+        font-size: 13.5px; margin-bottom: 16px;
+        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03);
+      }
+      .vs-tabela th {
+        background: #f1f5f9; color: #0f2544; text-align: left; padding: 11px 14px;
+        font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em;
+        border-bottom: 1px solid #cbd5e1;
+      }
+      .vs-tabela td {
+        padding: 10px 14px; border-bottom: 1px solid #f1f5f9; color: #1e293b;
+      }
+      .vs-tabela tbody tr:nth-child(even) { background-color: #fafbfd; }
+      .vs-tabela tbody tr:last-child td { border-bottom: none; }
+      .vs-num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; color: #0f2544; }
+
+      .vs-selo {
+        display: inline-block; padding: 3px 10px; border-radius: 999px;
+        font-size: 11.5px; font-weight: 600;
       }
       .vs-verde { background: #dcfce7; color: #166534; }
       .vs-vermelho { background: #fee2e2; color: #991b1b; }
       .vs-amarelo { background: #fef9c3; color: #854d0e; }
       .vs-azul { background: #dbeafe; color: #1e40af; }
       .vs-cinza { background: #f1f5f9; color: #475569; }
+
+      .vs-rodape {
+        margin-top: 28px; padding-top: 12px; border-top: 1px solid #cbd5e1;
+        font-size: 11.5px; color: #64748b; text-align: center;
+      }
+
+      /* Abas profissionais */
+      [data-baseweb="tab-list"] {
+        gap: 6px;
+        background: #ffffff;
+        padding: 6px;
+        border-radius: 10px;
+        border: 1px solid #e2e8f0;
+      }
+      [data-baseweb="tab"] {
+        border-radius: 7px;
+        padding: 8px 14px;
+        font-weight: 600;
+        font-size: 13px;
+      }
+
       @media print {
+        .stApp { background: #ffffff !important; }
         [data-testid="stSidebar"], .stButton, .stSelectbox, .stDownloadButton, [data-baseweb="tab-list"] {
           display: none !important;
         }
+        .vs-cabecalho { box-shadow: none !important; }
       }
     </style>
     """,
@@ -436,118 +573,132 @@ st.markdown(
 
 
 # ---------------------------------------------------------------------------
-# Blocos HTML Reutilizáveis (Painéis e Impressão)
+# Helpers HTML de Relatórios
 # ---------------------------------------------------------------------------
-def html_tabela_resultados(ind: dict, bimestre: int) -> str:
+def status_min(val: Optional[float], minimo: float) -> str:
+    if val is None:
+        return selo("Dados insuficientes", "cinza")
+    return selo("Acima do mínimo", "verde") if val >= minimo else selo("Abaixo do mínimo", "vermelho")
+
+
+def status_lrf(val: Optional[float], alerta: float, prudencial: float, maximo: float) -> str:
+    if val is None:
+        return selo("Dados insuficientes", "cinza")
+    if val >= maximo:
+        return selo("Acima do limite máximo", "vermelho")
+    if val >= prudencial:
+        return selo("Acima do prudencial", "vermelho")
+    if val >= alerta:
+        return selo("Em alerta", "amarelo")
+    return selo("Abaixo do alerta", "verde")
+
+
+def html_resultados(ind: dict, bimestre: int) -> str:
     return f"""
-    <div class="vs-section-title">Resultados Fiscais e Orçamentários — Acumulado ({bimestre*2:02d} meses • R$)</div>
-    <table class="vs-table">
+    <div class="vs-titulo-secao">Resultados Fiscais e Orçamentários — Acumulado ({bimestre*2:02d} meses • R$)</div>
+    <table class="vs-tabela">
       <thead><tr><th>Indicador</th><th class="vs-num">Valor (R$)</th><th>Situação</th></tr></thead>
       <tbody>
-        <tr><td>Receita prevista anual atualizada</td><td class="vs-num">{brl(ind['rec_prev'])}</td><td>{badge('Informativo', 'azul')}</td></tr>
-        <tr><td>Receita realizada (acumulada)</td><td class="vs-num">{brl(ind['rec_acum'])}</td><td>{badge('Informativo', 'azul')}</td></tr>
-        <tr><td>Despesa empenhada (acumulada)</td><td class="vs-num">{brl(ind['desp_acum'])}</td><td>{badge('Informativo', 'azul')}</td></tr>
-        <tr><td>Resultado orçamentário por empenho</td><td class="vs-num">{brl(ind['res_orc_acum'])}</td><td>{badge_resultado(ind['res_orc_acum'])}</td></tr>
-        <tr><td>Primário sem RPPS • acima da linha</td><td class="vs-num">{brl(ind['prim_acima_acum'])}</td><td>{badge_resultado(ind['prim_acima_acum'])}</td></tr>
-        <tr><td>Nominal sem RPPS • acima da linha</td><td class="vs-num">{brl(ind['nom_acima_acum'])}</td><td>{badge_resultado(ind['nom_acima_acum'])}</td></tr>
-        <tr><td>Primário sem RPPS • abaixo da linha</td><td class="vs-num">{brl(ind['prim_abaixo_acum'])}</td><td>{badge_resultado(ind['prim_abaixo_acum'])}</td></tr>
-        <tr><td>Nominal sem RPPS • abaixo da linha</td><td class="vs-num">{brl(ind['nom_abaixo_acum'])}</td><td>{badge_resultado(ind['nom_abaixo_acum'])}</td></tr>
+        <tr><td>Receita prevista anual atualizada</td><td class="vs-num">{brl(ind['rec_prev'])}</td><td>{selo('Informativo', 'azul')}</td></tr>
+        <tr><td>Receita realizada (acumulada)</td><td class="vs-num">{brl(ind['rec_acum'])}</td><td>{selo('Informativo', 'azul')}</td></tr>
+        <tr><td>Despesa empenhada (acumulada)</td><td class="vs-num">{brl(ind['desp_acum'])}</td><td>{selo('Informativo', 'azul')}</td></tr>
+        <tr><td>Resultado orçamentário por empenho</td><td class="vs-num">{brl(ind['res_orc_acum'])}</td><td>{selo_resultado(ind['res_orc_acum'])}</td></tr>
+        <tr><td>Resultado primário sem RPPS • acima da linha</td><td class="vs-num">{brl(ind['prim_acima_acum'])}</td><td>{selo_resultado(ind['prim_acima_acum'])}</td></tr>
+        <tr><td>Resultado nominal sem RPPS • acima da linha</td><td class="vs-num">{brl(ind['nom_acima_acum'])}</td><td>{selo_resultado(ind['nom_acima_acum'])}</td></tr>
+        <tr><td>Resultado primário sem RPPS • abaixo da linha</td><td class="vs-num">{brl(ind['prim_abaixo_acum'])}</td><td>{selo_resultado(ind['prim_abaixo_acum'])}</td></tr>
+        <tr><td>Resultado nominal sem RPPS • abaixo da linha</td><td class="vs-num">{brl(ind['nom_abaixo_acum'])}</td><td>{selo_resultado(ind['nom_abaixo_acum'])}</td></tr>
       </tbody>
     </table>
-    <div class="vs-section-title">Execução no Bimestre Isolado — {BIMESTRES_LABEL[bimestre]} (R$)</div>
-    <table class="vs-table">
+    <div class="vs-titulo-secao">Execução no Bimestre Isolado — {BIMESTRES_LABEL[bimestre]} (R$)</div>
+    <table class="vs-tabela">
       <thead><tr><th>Indicador</th><th class="vs-num">Valor (R$)</th><th>Situação</th></tr></thead>
       <tbody>
-        <tr><td>Receita realizada no bimestre</td><td class="vs-num">{brl(ind['rec_bim'])}</td><td>{badge('Informativo', 'azul')}</td></tr>
-        <tr><td>Despesa empenhada no bimestre</td><td class="vs-num">{brl(ind['desp_bim'])}</td><td>{badge('Informativo', 'azul')}</td></tr>
-        <tr><td>Resultado orçamentário no bimestre</td><td class="vs-num">{brl(ind['res_orc_bim'])}</td><td>{badge_resultado(ind['res_orc_bim'])}</td></tr>
+        <tr><td>Receita realizada no bimestre</td><td class="vs-num">{brl(ind['rec_bim'])}</td><td>{selo('Informativo', 'azul')}</td></tr>
+        <tr><td>Despesa empenhada no bimestre</td><td class="vs-num">{brl(ind['desp_bim'])}</td><td>{selo('Informativo', 'azul')}</td></tr>
+        <tr><td>Resultado orçamentário no bimestre</td><td class="vs-num">{brl(ind['res_orc_bim'])}</td><td>{selo_resultado(ind['res_orc_bim'])}</td></tr>
       </tbody>
     </table>
     """
 
 
-def html_tabela_constitucionais(ind: dict) -> str:
-    def status_min(val: Optional[float], minimo: float) -> str:
-        if val is None:
-            return badge("Dados insuficientes", "cinza")
-        return badge("Acima do mínimo", "verde") if val >= minimo else badge("Abaixo do mínimo", "vermelho")
-
-    def status_lrf(val: Optional[float], alerta: float, prudencial: float, maximo: float) -> str:
-        if val is None:
-            return badge("Dados insuficientes", "cinza")
-        if val >= maximo:
-            return badge("Acima do limite máximo", "vermelho")
-        if val >= prudencial:
-            return badge("Acima do prudencial", "vermelho")
-        if val >= alerta:
-            return badge("Em alerta", "amarelo")
-        return badge("Abaixo do alerta", "verde")
-
+def html_saude(ind: dict, tot_tce_saude: float) -> str:
     return f"""
-    <div class="vs-section-title">Saúde, Ensino, FUNDEB e ETI (Limites Constitucionais e Legais)</div>
-    <table class="vs-table">
+    <div class="vs-titulo-secao">Relatório Individual — Aplicação Constitucional em Saúde (ASPS)</div>
+    <table class="vs-tabela">
       <thead><tr><th>Indicador</th><th class="vs-num">Parâmetro Legal</th><th class="vs-num">Apurado</th><th>Situação</th></tr></thead>
       <tbody>
-        <tr><td>Saúde (ASPS)</td><td class="vs-num">Mínimo 15,00%</td><td class="vs-num">{pct(ind['saude_pct'])}</td><td>{status_min(ind['saude_pct'], 15.0)}</td></tr>
-        <tr><td>Ensino (MDE)</td><td class="vs-num">Mínimo 25,00%</td><td class="vs-num">{pct(ind['ensino_pct'])}</td><td>{status_min(ind['ensino_pct'], 25.0)}</td></tr>
-        <tr><td>FUNDEB — Remuneração (Profissionais da Educação)</td><td class="vs-num">Mínimo 70,00%</td><td class="vs-num">{pct(ind['fundeb_70'])}</td><td>{status_min(ind['fundeb_70'], 70.0)}</td></tr>
-        <tr><td>FUNDEB — Despesa Total Acumulada</td><td class="vs-num">Mínimo 90,00% (no exercício)</td><td class="vs-num">{brl(ind['fundeb_total'])}</td><td>{badge('Acompanhar', 'azul') if ind['fundeb_total'] is not None else badge('Dados insuficientes', 'cinza')}</td></tr>
-        <tr><td>ETI — Escola em Tempo Integral</td><td class="vs-num">Mínimo 4,00% (a partir de 2026)</td><td class="vs-num">{pct(ind['eti_pct'])}</td><td>{status_min(ind['eti_pct'], 4.0)}</td></tr>
+        <tr><td>Percentual ASPS (SICONFI — RREO Anexo 12)</td><td class="vs-num">Mínimo 15,00%</td><td class="vs-num">{pct(ind['saude_pct'])}</td><td>{status_min(ind['saude_pct'], 15.0)}</td></tr>
+        <tr><td>Despesas identificadas no TCE-SP (Saúde)</td><td class="vs-num">Conferência</td><td class="vs-num">R$ {brl(tot_tce_saude)}</td><td>{selo('Integrado TCE-SP', 'azul') if tot_tce_saude > 0 else selo('Sem retorno TCE', 'cinza')}</td></tr>
       </tbody>
     </table>
+    """
 
-    <div class="vs-section-title">Despesa com Pessoal — Limites da LRF (% sobre a RCL Ajustada)</div>
-    <table class="vs-table">
+
+def html_ensino(ind: dict, tot_tce_ensino: float, tot_tce_fundeb: float) -> str:
+    return f"""
+    <div class="vs-titulo-secao">Relatório Individual — Ensino (MDE), FUNDEB e Escola em Tempo Integral</div>
+    <table class="vs-tabela">
+      <thead><tr><th>Indicador</th><th class="vs-num">Parâmetro Legal</th><th class="vs-num">Apurado</th><th>Situação</th></tr></thead>
+      <tbody>
+        <tr><td>Ensino / MDE (SICONFI — RREO Anexo 08)</td><td class="vs-num">Mínimo 25,00%</td><td class="vs-num">{pct(ind['ensino_pct'])}</td><td>{status_min(ind['ensino_pct'], 25.0)}</td></tr>
+        <tr><td>FUNDEB — Remuneração dos Profissionais</td><td class="vs-num">Mínimo 70,00%</td><td class="vs-num">{pct(ind['fundeb_70'])}</td><td>{status_min(ind['fundeb_70'], 70.0)}</td></tr>
+        <tr><td>FUNDEB — Despesa Total Acumulada</td><td class="vs-num">Mínimo 90,00% (anual)</td><td class="vs-num">{brl(ind['fundeb_total'])}</td><td>{selo('Acompanhar', 'azul') if ind['fundeb_total'] is not None else selo('Dados insuficientes', 'cinza')}</td></tr>
+        <tr><td>ETI — Escola em Tempo Integral</td><td class="vs-num">Mínimo 4,00% (a partir de 2026)</td><td class="vs-num">{pct(ind['eti_pct'])}</td><td>{status_min(ind['eti_pct'], 4.0)}</td></tr>
+        <tr><td>Despesas identificadas no TCE-SP (Educação / Ensino)</td><td class="vs-num">Conferência</td><td class="vs-num">R$ {brl(tot_tce_ensino)}</td><td>{selo('Integrado TCE-SP', 'azul') if tot_tce_ensino > 0 else selo('Sem retorno TCE', 'cinza')}</td></tr>
+        <tr><td>Despesas identificadas no TCE-SP (FUNDEB)</td><td class="vs-num">Conferência</td><td class="vs-num">R$ {brl(tot_tce_fundeb)}</td><td>{selo('Integrado TCE-SP', 'azul') if tot_tce_fundeb > 0 else selo('Sem retorno TCE', 'cinza')}</td></tr>
+      </tbody>
+    </table>
+    """
+
+
+def html_pessoal(ind: dict, tot_tce_pessoal: float) -> str:
+    return f"""
+    <div class="vs-titulo-secao">Relatório Individual — Despesa Total com Pessoal (LRF)</div>
+    <table class="vs-tabela">
       <thead><tr><th>Poder / Esfera</th><th class="vs-num">Alerta / Prudencial / Máximo</th><th class="vs-num">Apurado</th><th>Situação</th></tr></thead>
       <tbody>
-        <tr><td>Poder Executivo</td><td class="vs-num">48,60% / 51,30% / 54,00%</td><td class="vs-num">{pct(ind['pessoal_exec'])}</td><td>{status_lrf(ind['pessoal_exec'], 48.6, 51.3, 54.0)}</td></tr>
-        <tr><td>Poder Legislativo</td><td class="vs-num">5,40% / 5,70% / 6,00%</td><td class="vs-num">{pct(ind['pessoal_leg'])}</td><td>{status_lrf(ind['pessoal_leg'], 5.4, 5.7, 6.0)}</td></tr>
+        <tr><td>Poder Executivo (RGF Anexo 01)</td><td class="vs-num">48,60% / 51,30% / 54,00%</td><td class="vs-num">{pct(ind['pessoal_exec'])}</td><td>{status_lrf(ind['pessoal_exec'], 48.6, 51.3, 54.0)}</td></tr>
+        <tr><td>Poder Legislativo (RGF Anexo 01)</td><td class="vs-num">5,40% / 5,70% / 6,00%</td><td class="vs-num">{pct(ind['pessoal_leg'])}</td><td>{status_lrf(ind['pessoal_leg'], 5.4, 5.7, 6.0)}</td></tr>
         <tr><td>Consolidado (Município)</td><td class="vs-num">54,00% / 57,00% / 60,00%</td><td class="vs-num">{pct(ind['pessoal_cons'])}</td><td>{status_lrf(ind['pessoal_cons'], 54.0, 57.0, 60.0)}</td></tr>
-      </tbody>
-    </table>
-
-    <div class="vs-section-title">Restos a Pagar e Obrigações (RREO Anexo 07)</div>
-    <table class="vs-table">
-      <thead><tr><th>Categoria</th><th class="vs-num">Valor (R$)</th><th>Observação</th></tr></thead>
-      <tbody>
-        <tr><td>Restos a Pagar Processados</td><td class="vs-num">{brl(ind['rp_proc'])}</td><td>Conferir cancelamentos e cobertura</td></tr>
-        <tr><td>Restos a Pagar Não Processados</td><td class="vs-num">{brl(ind['rp_nao_proc'])}</td><td>Acompanhar liquidação</td></tr>
+        <tr><td>Despesas identificadas no TCE-SP (Pessoal / Folha)</td><td class="vs-num">Conferência</td><td class="vs-num">R$ {brl(tot_tce_pessoal)}</td><td>{selo('Integrado TCE-SP', 'azul') if tot_tce_pessoal > 0 else selo('Sem retorno TCE', 'cinza')}</td></tr>
       </tbody>
     </table>
     """
 
 
 # ---------------------------------------------------------------------------
-# Tela de Login
+# Tela de Login Executiva
 # ---------------------------------------------------------------------------
 def tela_login() -> None:
     logo_path = get_logo_path()
-    _, col, _ = st.columns([1, 1.2, 1])
+    _, col, _ = st.columns([1.1, 1.3, 1.1])
     with col:
+        st.write("")
+        st.write("")
         if logo_path:
-            c1, c2, c3 = st.columns([1, 2, 1])
+            c1, c2, c3 = st.columns([1, 1.6, 1])
             with c2:
                 st.image(str(logo_path), use_container_width=True)
         st.markdown(
             """
-            <div class="vs-topbar" style="text-align:center;">
-              <h1>VS Con — Acesso Online</h1>
+            <div class="vs-cabecalho" style="display:block; text-align:center;">
+              <h1>VS Con — Acesso Seguro</h1>
               <p>VS Santana Contabilidade LTDA • Inteligência Contábil e Gestão Fiscal</p>
             </div>
             """,
             unsafe_allow_html=True,
         )
         with st.form("form_login"):
-            username = st.text_input("Usuário (login)", placeholder="Ex: admin")
+            username = st.text_input("Usuário", placeholder="Digite seu usuário de acesso")
             password = st.text_input("Senha", type="password", placeholder="Digite sua senha")
-            if st.form_submit_button("Entrar", use_container_width=True, type="primary"):
+            if st.form_submit_button("Entrar no sistema", use_container_width=True, type="primary"):
                 user = autenticar(username, password)
                 if user:
                     st.session_state["user"] = user
                     st.rerun()
                 else:
                     st.error("Usuário ou senha inválidos, ou conta inativa.")
-        st.caption("Primeiro acesso Admin: **`admin`** / **`admin123`**.")
+        st.caption("Primeiro acesso administrativo: usuário **`admin`** e senha **`admin123`**. Altere a senha após o login.")
 
 
 # ---------------------------------------------------------------------------
@@ -564,35 +715,45 @@ def main() -> None:
     user = st.session_state["user"]
     is_admin = user["perfil"] == "admin"
 
-    # Barra lateral: Logo + Conta + Administração
     with st.sidebar:
         if logo_path:
             st.image(str(logo_path), use_container_width=True)
-        st.markdown(f"### 👤 {user['nome']}")
+        st.markdown(f"**{user['nome']}**")
         st.caption(f"Perfil: **{'Administrador' if is_admin else 'Usuário Externo'}**")
         st.divider()
         area_lateral = st.radio(
-            "Seção",
-            ["Sistema VS Con", "Administração"] if is_admin else ["Sistema VS Con", "Minha Senha"],
+            "Navegação Principal",
+            ["Painel VS Con", "Administração"] if is_admin else ["Painel VS Con", "Alterar Senha"],
         )
         st.divider()
-        if st.button("Sair do sistema", use_container_width=True):
+        if st.button("Encerrar sessão", use_container_width=True):
             del st.session_state["user"]
             st.rerun()
 
-    # Área de Administração (separada do painel operacional)
+    # Área de Administração
     if area_lateral == "Administração" and is_admin:
-        st.markdown('<div class="vs-topbar"><h1>Administração — Usuários e Segurança</h1><p>VS Santana Contabilidade LTDA</p></div>', unsafe_allow_html=True)
-        t_u, t_s = st.tabs(["👥 Gestão de Usuários", "🔐 Minha Senha"])
+        st.markdown(
+            """
+            <div class="vs-cabecalho">
+              <div>
+                <h1>Administração — Usuários e Segurança</h1>
+                <p>VS Santana Contabilidade LTDA • Gestão de acessos municipais</p>
+              </div>
+              <div class="vs-tag-topo">Área Restrita</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        t_u, t_s = st.tabs(["Gestão de Usuários", "Alterar Minha Senha"])
         with t_u:
             with st.form("form_novo_usuario", clear_on_submit=True):
                 c1, c2 = st.columns(2)
                 with c1:
-                    novo_nome = st.text_input("Nome completo / Órgão")
-                    novo_login = st.text_input("Login de acesso")
+                    novo_nome = st.text_input("Nome completo ou órgão", placeholder="Ex: Secretaria de Finanças")
+                    novo_login = st.text_input("Usuário de acesso", placeholder="Ex: aracoiaba.financas")
                 with c2:
                     nova_senha = st.text_input("Senha inicial", type="password")
-                    mun_escolhido = st.selectbox("Município permitido", list(MUNICIPIOS.keys()))
+                    mun_escolhido = st.selectbox("Município autorizado", list(MUNICIPIOS.keys()))
                 if st.form_submit_button("Cadastrar usuário externo", type="primary"):
                     ok, msg = criar_usuario_externo(
                         novo_login, novo_nome, nova_senha, mun_escolhido, MUNICIPIOS[mun_escolhido]["ibge"]
@@ -603,210 +764,12 @@ def main() -> None:
             with st.form("form_senha_admin"):
                 s1 = st.text_input("Nova senha", type="password")
                 s2 = st.text_input("Confirmar nova senha", type="password")
-                if st.form_submit_button("Atualizar senha", type="primary"):
+                if st.form_submit_button("Salvar nova senha", type="primary"):
                     if len(s1) >= 6 and s1 == s2:
                         alterar_senha(user["id"], s1)
-                        st.success("Senha atualizada!")
+                        st.success("Senha atualizada com sucesso.")
                     else:
-                        st.error("Verifique as senhas (mínimo 6 caracteres).")
+                        st.error("As senhas devem coincidir e ter no mínimo 6 caracteres.")
         return
 
-    if area_lateral == "Minha Senha":
-        with st.form("form_senha_ext"):
-            s1 = st.text_input("Nova senha", type="password")
-            s2 = st.text_input("Confirmar nova senha", type="password")
-            if st.form_submit_button("Atualizar senha", type="primary"):
-                if len(s1) >= 6 and s1 == s2:
-                    alterar_senha(user["id"], s1)
-                    st.success("Senha atualizada!")
-                else:
-                    st.error("Verifique as senhas (mínimo 6 caracteres).")
-        return
-
-    # -----------------------------------------------------------------------
-    # SISTEMA VS CON — Cabeçalho + Filtros Globais + ABAS
-    # -----------------------------------------------------------------------
-    st.markdown(
-        """
-        <div class="vs-topbar">
-          <h1>VS Con — Inteligência Contábil e Gestão Fiscal Municipal</h1>
-          <p>VS Santana Contabilidade LTDA • SICONFI (STN) & Audesp / TCE-SP</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    c1, c2, c3, c4 = st.columns([2, 1, 2, 1.3])
-    with c1:
-        if is_admin:
-            mun_nome = st.selectbox("Município", list(MUNICIPIOS.keys()), index=0)
-            mun_ibge = MUNICIPIOS[mun_nome]["ibge"]
-        else:
-            mun_nome = user["municipio_nome"]
-            mun_ibge = user["municipio_ibge"]
-            st.text_input("Município", value=mun_nome, disabled=True)
-    with c2:
-        ano = st.selectbox("Exercício", [2026, 2025, 2024, 2023], index=0)
-    with c3:
-        bimestre = st.selectbox(
-            "Competência (RREO)",
-            options=[1, 2, 3, 4, 5, 6],
-            index=4,
-            format_func=lambda b: BIMESTRES_LABEL[b],
-        )
-    with c4:
-        st.write("")
-        st.write("")
-        carregar = st.button("🔄 Atualizar SICONFI", type="primary", use_container_width=True)
-
-    if carregar:
-        with st.spinner(f"Consultando RREO e RGF de {mun_nome} no SICONFI..."):
-            quad = 1 if bimestre <= 2 else (2 if bimestre <= 4 else 3)
-            df_rreo = buscar_rreo(mun_ibge, ano, bimestre)
-            df_rgf_e = buscar_rgf(mun_ibge, ano, quad, "E")
-            df_rgf_l = buscar_rgf(mun_ibge, ano, quad, "L")
-            ipca_12m = buscar_ipca_12m()
-            st.session_state["vs_con_data"] = {
-                "mun_nome": mun_nome,
-                "ano": ano,
-                "bimestre": bimestre,
-                "df_rreo": df_rreo,
-                "df_rgf_e": df_rgf_e,
-                "df_rgf_l": df_rgf_l,
-                "ipca_12m": ipca_12m,
-            }
-
-    pack = st.session_state.get("vs_con_data")
-
-    # -----------------------------------------------------------------------
-    # 5 ABAS PRINCIPAIS DO SISTEMA
-    # -----------------------------------------------------------------------
-    aba1, aba2, aba3, aba4, aba5 = st.tabs([
-        "📊 Painel Geral & Resultados",
-        "🏥 Saúde, Ensino, FUNDEB, ETI & Pessoal",
-        "📥 Entrada XML / TCE-SP",
-        "🗂️ Relatórios por Fonte / MSC",
-        "🖨️ Impressão & Exportação",
-    ])
-
-    # ABA 1: Painel Geral & Resultados
-    with aba1:
-        if not pack:
-            st.info("Clique em **🔄 Atualizar SICONFI** acima para carregar os dados oficiais de execução orçamentária e resultados fiscais.")
-        else:
-            ind = extrair_todos_indicadores(pack["df_rreo"], pack["df_rgf_e"], pack["df_rgf_l"])
-            ipca = pack["ipca_12m"]
-            taxa = regra_ipca_confiatta(ipca)
-            st.markdown(html_tabela_resultados(ind, pack["bimestre"]), unsafe_allow_html=True)
-            st.markdown(
-                f"""
-                <div class="vs-section-title">Parâmetro de Projeção (IPCA / BCB Série 13522)</div>
-                <table class="vs-table">
-                  <thead><tr><th>IPCA 12m (BCB)</th><th class="vs-num">Correção Aplicável</th><th>Regra Confiatta</th></tr></thead>
-                  <tbody><tr><td>{pct(ipca)}</td><td class="vs-num">{pct(taxa)}</td><td>Piso 1,5% • Meta 3,0% • Teto 4,5%</td></tr></tbody>
-                </table>
-                """,
-                unsafe_allow_html=True,
-            )
-
-    # ABA 2: Saúde, Ensino, FUNDEB, ETI & Pessoal
-    with aba2:
-        if not pack:
-            st.info("Clique em **🔄 Atualizar SICONFI** acima para calcular os percentuais de Saúde, Ensino, FUNDEB, ETI e Pessoal.")
-        else:
-            ind = extrair_todos_indicadores(pack["df_rreo"], pack["df_rgf_e"], pack["df_rgf_l"])
-            st.markdown(html_tabela_constitucionais(ind), unsafe_allow_html=True)
-
-    # ABA 3: Entrada de Dados (XML Audesp / TCE-SP)
-    with aba3:
-        st.subheader("Importação de Arquivos XML Audesp / Relatórios TCE-SP")
-        st.caption("Use esta aba para importar XMLs de Balancete, Receita, Despesa, Alertas ou CSVs exportados do portal do TCE-SP.")
-        arquivos = st.file_uploader(
-            "Envie um ou mais arquivos (XML, CSV ou XLSX)",
-            type=["xml", "csv", "xlsx"],
-            accept_multiple_files=True,
-        )
-        if arquivos:
-            partes = []
-            for arq in arquivos:
-                nome = arq.name.lower()
-                if nome.endswith(".xml"):
-                    df_x = ler_xml_audesp(arq.read(), arq.name)
-                elif nome.endswith(".csv"):
-                    df_x = pd.read_csv(arq, sep=None, engine="python")
-                else:
-                    df_x = pd.read_excel(arq)
-                if not df_x.empty:
-                    partes.append(df_x)
-                    st.success(f"Arquivo carregado: **{arq.name}** ({len(df_x)} registros)")
-            if partes:
-                df_imp = pd.concat(partes, ignore_index=True)
-                st.session_state["dados_importados"] = df_imp
-                st.dataframe(df_imp, use_container_width=True)
-        elif "dados_importados" in st.session_state:
-            st.dataframe(st.session_state["dados_importados"], use_container_width=True)
-
-    # ABA 4: Relatórios por Fonte / MSC
-    with aba4:
-        st.subheader("Análise por Fonte de Recurso / MSC")
-        df_imp = st.session_state.get("dados_importados")
-        if df_imp is not None and not df_imp.empty:
-            cols_fonte = [c for c in df_imp.columns if "fonte" in c.lower() or "recurso" in c.lower()]
-            if cols_fonte:
-                col_f = st.selectbox("Selecione a coluna de Fonte de Recurso", cols_fonte)
-                fonte_sel = st.selectbox("Filtrar Fonte", ["Todas"] + sorted(df_imp[col_f].astype(str).unique().tolist()))
-                df_f = df_imp if fonte_sel == "Todas" else df_imp[df_imp[col_f].astype(str) == fonte_sel]
-                st.dataframe(df_f, use_container_width=True)
-            else:
-                st.info("Os arquivos importados na aba de Entrada não possuem coluna de 'fonte' identificada. Exibindo todos os dados:")
-                st.dataframe(df_imp, use_container_width=True)
-        elif pack and not pack["df_rreo"].empty:
-            st.caption("Exibindo contas do RREO carregadas do SICONFI (filtre por anexo ou palavra-chave):")
-            filtro = st.text_input("Buscar conta ou anexo (ex: Saúde, FUNDEB, Fonte, Pessoal)")
-            df_v = pack["df_rreo"]
-            if filtro:
-                mask = df_v.apply(lambda r: filtro.lower() in str(r.values).lower(), axis=1)
-                df_v = df_v[mask]
-            st.dataframe(df_v, use_container_width=True)
-        else:
-            st.info("Atualize os dados do SICONFI ou envie uma planilha/CSV de MSC/Fonte na aba **Entrada XML / TCE-SP**.")
-
-    # ABA 5: Central de Impressão & Exportação
-    with aba5:
-        st.subheader("Central de Impressão em A4 (Ctrl + P) e Exportação Excel")
-        if not pack:
-            st.info("Clique em **🔄 Atualizar SICONFI** acima para liberar os relatórios de impressão.")
-        else:
-            tipo_rel = st.selectbox(
-                "Escolha o relatório para visualizar e imprimir:",
-                [
-                    "Relatório Completo Consolidado",
-                    "Resultados Fiscais e Orçamentários",
-                    "Saúde, Ensino, FUNDEB, ETI e Pessoal (LRF)",
-                ],
-            )
-            ind = extrair_todos_indicadores(pack["df_rreo"], pack["df_rgf_e"], pack["df_rgf_l"])
-            st.download_button(
-                label="📥 Baixar Base Bruta Completa SICONFI (.xlsx)",
-                data=gerar_excel_bytes(pack["df_rreo"], pack["df_rgf_e"], pack["df_rgf_l"]),
-                file_name=f"VS_Con_{pack['mun_nome'].replace(' ', '_')}_{pack['ano']}_B{pack['bimestre']}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-            st.caption("Pressione **`Ctrl + P`** no navegador para imprimir ou salvar em PDF apenas o relatório abaixo.")
-            st.markdown(
-                f"""
-                <div class="vs-topbar">
-                  <h1>VS CON • {pack['mun_nome']} · {BIMESTRES_LABEL[pack['bimestre']]} / {pack['ano']}</h1>
-                  <p>{tipo_rel} • VS Santana Contabilidade LTDA</p>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            if tipo_rel in ("Relatório Completo Consolidado", "Resultados Fiscais e Orçamentários"):
-                st.markdown(html_tabela_resultados(ind, pack["bimestre"]), unsafe_allow_html=True)
-            if tipo_rel in ("Relatório Completo Consolidado", "Saúde, Ensino, FUNDEB, ETI e Pessoal (LRF)"):
-                st.markdown(html_tabela_constitucionais(ind), unsafe_allow_html=True)
-
-
-if __name__ == "__main__":
-    main()
+    if area_lateral == "Alterar Senha":
