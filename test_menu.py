@@ -31,6 +31,7 @@ class Menu(unittest.TestCase):
             at.text_input[1].input(os.environ["VS_ADMIN_PASSWORD"])
             at.button[0].click().run()
             self.assertEqual(at.sidebar.radio[0].value, "Relatórios")
+            self.assertNotIn("Impressão", at.sidebar.radio[0].options)
             self.assertNotIn("Painel", at.sidebar.radio[0].options)
             self.assertFalse(at.exception)
             self.assertIn("Importar e exportar dados", [e.label for e in at.expander])
@@ -46,6 +47,9 @@ class Menu(unittest.TestCase):
                     & {"RREO", "RGF", "Bimestre", "Período", "Poder"},
                     especificos,
                 )
+            at.number_input(key="de_exec").set_value(5)
+            at.number_input(key="ate_exec").set_value(3).run()
+            self.assertIn("mês final", at.error[0].value)
             acesso.inicializar.clear()
 
     def test_anexos(self):

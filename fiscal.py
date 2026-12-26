@@ -190,7 +190,16 @@ def relatorio(p, k, poder="E"):
         mask = a.coluna.str.contains(
             r"^(?:PREVISÃO|No Bimestre|Até o Bimestre|%|SALDO \(a)", case=False
         )
-        t = tabela(a[mask if receita else ~mask])
+        base = a[mask if receita else ~mask]
+        if k in ("rec", "des"):
+            base = base[base.coluna.str.contains("ATÉ O BIMESTRE", case=False)].copy()
+            base["coluna"] = base.coluna.str.replace(
+                r"(?i)ATÉ O BIMESTRE.*",
+                "ACUMULADO (R$)" if receita else "ACUMULADAS (R$)",
+                regex=True,
+            )
+            ref = "Siconfi • Consolidado municipal • RREO, Anexo 1"
+        t = tabela(base)
         if not t.empty and k.startswith("p"):
             ref = "Estudo gerencial • Base no RREO, Anexo 1"
             nota = "Média mensal acumulada × 12. Base de despesa empenhada. Sem ajuste sazonal ou limitação à dotação. No 6º bimestre, valor realizado."

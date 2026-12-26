@@ -24,7 +24,7 @@ Em **Relatórios → Origem dos dados → Planilha de resultados**, selecione mu
 
 ## Seleção de vários quadros
 
-Em **Relatórios** ou **Impressão**, ative **Selecionar vários quadros**. Marque os temas individualmente, use **Marcar todos** ou **Limpar seleção**. A lista acompanha a origem escolhida. A planilha de resultados já gera um quadro único com os quatro cenários.
+Em **Relatórios**, ative **Selecionar vários quadros**. Marque os temas individualmente, use **Marcar todos** ou **Limpar seleção**. A lista acompanha a origem escolhida. A planilha de resultados já gera um quadro único com os quatro cenários.
 
 Após consultar ou incluir os dados, escolha **Gerar PDF da seleção** para visualizar e baixar um único PDF A4 na ordem do menu ou **Imprimir seleção**. A lista de quadros sem dados aparece antes da impressão. Se houver ausências, confira e use **Imprimir** para prosseguir com os disponíveis. Os quadros individuais mantêm a identificação da fonte, da competência e a numeração própria. Para o leiaute de anexo MDF em A3, use a seleção individual.
 
@@ -32,18 +32,20 @@ Se marcar pessoal ou RGF, confira a periodicidade e o Poder. O sistema consulta 
 
 ## Consultas e impressão
 
-O sistema abre em **Relatórios**. Para ver os principais saldos em uma tabela, escolha **Resumo da execução orçamentária**. Escolha município e exercício. Em **Relatórios** ou **Impressão**, selecione o relatório desejado. Use **Alterar período** para ajustar o intervalo da consulta geral. A consulta usa o último mês de cada bimestre como encerramento do intervalo.
+O sistema abre em **Relatórios**. Para ver os principais saldos em uma tabela, escolha **Resumo da execução orçamentária**. Escolha município e exercício. Em **Relatórios**, selecione o relatório desejado. Em **Execução da Receita** e **Execução da Despesa**, digite **Mês inicial** e **Mês final** de 1 a 12. Repita o número para um só mês. O consolidado soma os registros dos órgãos disponíveis, sem eliminar operações entre órgãos. Em **Isolado**, consulte e escolha o órgão. Os valores são acumulados no intervalo, com os eventos da despesa separados. A falta de meses é indicada na tela e no PDF. No lote isolado ou em intervalo incompatível com o RREO, somente os dois quadros de execução do TCE-SP entram no arquivo.
+
+Para XML AUDESP e inclusão manual, escolha o mês final em **Mês de referência**. Na execução individual ou na seleção apenas de receita e despesa, informe o mês inicial. Se começar após janeiro, o sistema subtrai os saldos do mês anterior ao início, da mesma entidade, abrangência e origem. Nos demais relatórios, mantenha os períodos próprios de cada demonstrativo.
 
 - **RREO • Relatório Resumido da Execução Orçamentária** solicita o bimestre.
 - **RGF • Relatório de Gestão Fiscal** solicita o quadrimestre ou semestre e o Poder. **Despesa com Pessoal** usa esses mesmos parâmetros.
 - Após consultar o RREO ou o RGF, escolha todos os anexos disponíveis ou apenas um. A cópia em PDF reúne os dados retornados pelo Siconfi. Os modelos municipais do MDF continuam nos relatórios individuais.
 - A consulta geral não requisita o RGF. Para exportar a declaração do RGF em Excel, abra **Dados da declaração** no relatório correspondente.
 
-Em **Consultar dados oficiais**, o sistema busca receitas e despesas mensais no Portal da Transparência Municipal do TCE-SP até o fim do bimestre. Em **Relatórios**, selecione **Execução da Receita** ou **Execução da Despesa** e escolha **TCE-SP** em **Fonte da execução**. Confira os meses recebidos em **Relatórios → Conferir meses recebidos do TCE-SP**. Use **Buscar meses pendentes no TCE-SP** para completar uma consulta parcial. Ao importar um retorno do portal, confira o município e o exercício. As fontes permanecem separadas para evitar duplicidade.
+Em **Consultar dados oficiais**, o sistema busca receitas e despesas mensais no Portal da Transparência Municipal do TCE-SP no intervalo escolhido. Em **Relatórios**, selecione **Execução da Receita** ou **Execução da Despesa** e escolha **TCE-SP** em **Fonte da execução**. Confira os meses recebidos em **Relatórios → Conferir meses recebidos do TCE-SP**. Use **Buscar meses pendentes no TCE-SP** para completar uma consulta parcial. Ao importar um retorno do portal, confira o município e o exercício. As fontes permanecem separadas para evitar duplicidade.
 
-Em **Relatórios**, as tabelas e os botões **Imprimir** e **Gerar e baixar PDF** aparecem antes do diagnóstico de cobertura. Se a fonte selecionada for TCE-SP e não houver registros para o tema, o sistema exibe o RREO disponível para o mesmo período, com aviso e identificação da fonte no PDF. Em consulta parcial, apenas os registros recebidos do TCE-SP entram no relatório.
+Em **Relatórios**, as tabelas e os botões **Imprimir** e **Gerar e baixar PDF** aparecem antes do diagnóstico de cobertura. Somente no consolidado de janeiro até o fim de um bimestre, se a fonte selecionada for TCE-SP e não houver registros para o tema, o sistema exibe o RREO disponível para o mesmo período, com aviso e identificação da fonte no PDF. Em consulta parcial, apenas os registros recebidos do TCE-SP entram no relatório.
 
-Em **Impressão**, escolha o relatório e a fonte aplicável. Em **Ação de impressão**, selecione **Visualizar** para conferir as páginas ou **Gerar em PDF** para acessar **Baixar PDF**.
+Ative **Visualizar PDF** no próprio relatório para conferir as páginas antes de imprimir.
 
 | Tema | Referência e método |
 |---|---|
@@ -69,7 +71,7 @@ Os anexos complementares usam os modelos de entrada do próprio sistema. Transcr
 
 A tela inicial **Relatórios** reúne a execução, a importação e as fontes de dados. Em **Origem dos dados**, escolha **XML AUDESP** ou **Inclusão manual**, selecione município, exercício e mês. O modo mensal não consulta o Siconfi ou o portal do TCE-SP. Para usar XML, selecione o arquivo e clique em **Validar e importar XML**. Confira os saldos e exporte para Excel antes de sair.
 
-Em **Relatórios** e **Impressão**, o modo mensal oferece execução da receita e da despesa, projeções de receita e despesa, resultado orçamentário, relatório e projeção financeira e resumo da execução mensal. Dados ausentes permanecem em branco ou com traço. Os demais temas dependem de detalhamento adicional e ficam em **Consultas oficiais**.
+Em **Relatórios**, o modo mensal oferece execução da receita e da despesa, projeções de receita e despesa, resultado orçamentário, relatório e projeção financeira e resumo da execução mensal. Dados ausentes permanecem em branco ou com traço. Os demais temas dependem de detalhamento adicional e ficam em **Consultas oficiais**.
 
 - **Inclusão manual** recebe a receita realizada líquida e as despesas empenhadas, liquidadas e pagas, acumuladas desde janeiro. Selecione o mês, indique se o dado é isolado ou consolidado e deixe em branco os valores desconhecidos.
 - **XML do AUDESP** recebe o BalanceteContabilGeral por conta contábil. A leitura é experimental, com testes de estrutura e sem homologação do XSD de 2026. Não há acesso ao ambiente de remessa do TCE. Verifique o [leiaute do exercício](https://www.tce.sp.gov.br/audesp/documentacao/xsds-audesp-balancetes-2026) e o [plano de contas](https://www.tce.sp.gov.br/audesp/documentacao/plano-contas-2026).

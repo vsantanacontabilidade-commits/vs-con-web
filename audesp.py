@@ -154,6 +154,28 @@ def ler(data, municipio, ano, bim=None, *, competencia=None):
     )
 
 
+def recorte(x, saldos, inicio):
+    if not 1 <= inicio <= x["mes"]:
+        raise ValueError("Confira o mês inicial e o mês de referência.")
+    if inicio == 1:
+        return x
+    anteriores = [
+        v
+        for v in saldos
+        if v["mes"] == inicio - 1
+        and all(v.get(c) == x.get(c) for c in ("tipo", "origem", "entidades"))
+    ]
+    if len(anteriores) != 1:
+        raise ValueError(
+            f"Para {descricao(x)}, inclua o saldo acumulado do mês {inicio - 1:02d} da mesma origem e abrangência."
+        )
+    valores = [
+        a - b if a is not None and b is not None else None
+        for a, b in zip(x["valores"], anteriores[0]["valores"])
+    ]
+    return {**x, "inicio": inicio, "valores": valores}
+
+
 def descricao(x):
     return f"{x['origem']} · {x['tipo']} · mês {x['mes']:02d}" + (
         f" · entidade {x['entidades']}"
@@ -238,7 +260,7 @@ def quadro(x, ano, k, oficiais=None):
     if any(v is not None for _, v in rows):
         blocos = [
             (
-                f"Acumulado até {m:02d}/{ano}",
+                f"Acumulado de {x.get('inicio', 1):02d}/{ano} a {m:02d}/{ano}",
                 pd.DataFrame(
                     [(c, num(v)) for c, v in rows],
                     columns=["Especificação", "Valor (R$)"],

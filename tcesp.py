@@ -122,14 +122,29 @@ def mensal(slug, ano, mes, tipo):
     return None, " / ".join(dict.fromkeys(erros))
 
 
-def consultar(slug, ano, fim, anterior=None):
+def intervalo(p):
+    return range(
+        p.get("inicio", 1), (p["fim"] if "fim" in p else 2 * p["bimestre"]) + 1
+    )
+
+
+def compativel(p):
+    meses = intervalo(p)
+    return meses.start == 1 and meses[-1] % 2 == 0 and not p.get("orgao")
+
+
+def consultar(slug, ano, fim, anterior=None, *, primeiro=1):
+    if not 1 <= primeiro <= fim <= 12:
+        raise ValueError("Intervalo inválido")
     # Uma nova tentativa de pendências conserva os meses já carregados nesta sessão.
     partes = dict((anterior or {}).get("partes", {}))
     status = dict((anterior or {}).get("status", {}))
+    partes = {k: v for k, v in partes.items() if primeiro <= k[0] <= fim}
+    status = {k: v for k, v in status.items() if primeiro <= k[0] <= fim}
     inicio = time.monotonic()
     # Intercale o início e o fim do período para não concentrar a primeira
     # tentativa nos dois meses mais recentes, que podem ainda não estar publicados.
-    meses = sorted(range(1, fim + 1), key=lambda m: min(m - 1, fim - m))
+    meses = sorted(range(primeiro, fim + 1), key=lambda m: min(m - primeiro, fim - m))
     jobs = [(m, t) for m in meses for t in TIPOS if (m, t) not in partes]
     jobs.sort(
         key=lambda j: status.get(j, "").startswith(("HTTP", "Tempo", "Falha", "Limite"))
@@ -175,36 +190,64 @@ def situacao(p):
                 "Mês": f"{m:02d}/{p['ano']}",
                 **{t.capitalize(): status.get((m, t), "Não consultado") for t in TIPOS},
             }
-            for m in range(1, 2 * p["bimestre"] + 1)
+            for m in intervalo(p)
         ]
     )
 
 
+def orgaos(p):
+    return sorted(
+        {
+            str(v).strip()
+            for t in TIPOS
+            for v in p["tcesp"][t].get("orgao", [])
+            if pd.notna(v) and str(v).strip()
+        },
+        key=str.casefold,
+    )
+
+
+def movimentos(p, tipo):
+    df = p["tcesp"][tipo]
+    if df.empty:
+        return df
+    periodos = [f"{m:02d}/{p['ano']}" for m in intervalo(p)]
+    mask = df.competencia.isin(periodos)
+    if p.get("orgao"):
+        mask &= df.orgao.str.strip().eq(p["orgao"])
+    return df.loc[mask]
+
+
 def relatorio(p, k):
     tipo = "receitas" if k == "rec" else "despesas"
-    df = p["tcesp"][tipo]
-    ref = "TCE-SP • Portal da Transparência Municipal"
+    df = movimentos(p, tipo)
+    isolado = p.get("orgao")
+    ref = "TCE-SP • " + ("Isolado" if isolado else "Consolidado municipal")
     if df.empty:
-        return ref, "Sem lançamentos disponíveis.", []
-    meses = df.competencia.nunique()
-    fim = 2 * p["bimestre"]
-    nota = f"{meses} de {fim} meses com registros. "
-    if meses < fim:
-        nota += "Consulta parcial. Meses ausentes não foram considerados. "
-
-    if any(
-        msg.startswith("Importado")
-        for (m, t), msg in p["tcesp"].get("status", {}).items()
-        if t == tipo
-    ):
-        nota += " Inclui arquivos importados pelo usuário. "
-
-    if any(
-        "CSV" in msg
-        for (_, t), msg in p["tcesp"].get("status", {}).items()
-        if t == tipo
-    ):
-        nota += " Inclui registros de base CSV. "
+        return ref, "Sem lançamentos disponíveis para esta seleção.", []
+    meses = intervalo(p)
+    disponiveis = set(df.competencia)
+    ausentes = [
+        f"{m:02d}/{p['ano']}" for m in meses if f"{m:02d}/{p['ano']}" not in disponiveis
+    ]
+    nota = (
+        f"Órgão • {isolado}. "
+        if isolado
+        else "Soma dos órgãos com registros publicados. "
+    )
+    nota += f"{len(disponiveis)} de {len(meses)} meses com registros. "
+    if ausentes:
+        nota += "Consulta parcial. Sem registros em " + ", ".join(ausentes) + ". "
+    status = [
+        v
+        for (m, t), v in p["tcesp"].get("status", {}).items()
+        if t == tipo and m in meses
+    ]
+    if any(v.startswith("Importado") for v in status):
+        nota += "Inclui arquivos importados pelo usuário. "
+    if any("CSV" in v for v in status):
+        nota += "Inclui base CSV. "
+    total = "Acumulado parcial" if ausentes else "Acumulado do período"
 
     def grupo(chave):
         a = df.groupby(chave, dropna=False, sort=False).centavos.sum()
@@ -213,34 +256,34 @@ def relatorio(p, k):
         )
 
     if k == "rec":
-        blocos = [("Arrecadação por mês", grupo("competencia"))]
-        if "ds_fonte_recurso" in df:
-            blocos.append(("Arrecadação por fonte", grupo("ds_fonte_recurso")))
-        if "ds_alinea" in df:
-            blocos.append(("Arrecadação por alínea", grupo("ds_alinea")))
-        blocos.append(("Arrecadação por órgão", grupo("orgao")))
-        if meses == fim:
-            blocos[0][1].loc[meses] = [
-                "Total dos registros retornados",
-                df.centavos.sum() / 100,
-            ]
+        blocos = [
+            (
+                total,
+                pd.DataFrame(
+                    [["Receita arrecadada", int(df.centavos.sum()) / 100]],
+                    columns=["Especificação", "Valor (R$)"],
+                ),
+            )
+        ]
+        for col, nome in [("ds_fonte_recurso", "fonte"), ("ds_alinea", "alínea")]:
+            if col in df:
+                blocos.append(("Arrecadação acumulada por " + nome, grupo(col)))
+        if not isolado:
+            blocos.append(("Arrecadação acumulada por órgão", grupo("orgao")))
     else:
-        nota += "Eventos apresentados separadamente, com o sinal publicado. Não some empenhos, liquidações e pagamentos."
-        blocos = []
-        for titulo, chave in [
-            ("Movimentos mensais por evento", "competencia"),
-            ("Movimentos por órgão e evento", "orgao"),
-        ]:
+        nota += "Os eventos mantêm o sinal informado. Não some empenhos, liquidações e pagamentos."
+        blocos = [(total + " por evento", grupo("evento"))]
+        if not isolado:
             t = (
                 df.pivot_table(
-                    index=chave, columns="evento", values="centavos", aggfunc="sum"
+                    index="orgao", columns="evento", values="centavos", aggfunc="sum"
                 )
                 / 100
             )
-            if t.empty:
-                continue
-            if meses == fim and chave == "competencia":
-                t.loc["Total por evento"] = t.sum(min_count=1)
-            t.index = t.index.astype(str)
-            blocos.append((titulo, t.rename_axis("Especificação").reset_index()))
+            blocos.append(
+                (
+                    "Despesa acumulada por órgão e evento",
+                    t.rename_axis("Especificação").reset_index(),
+                )
+            )
     return ref, nota, blocos

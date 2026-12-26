@@ -59,7 +59,15 @@ def gerar(
     docs = []
     faltantes = []
     avisos = []
+    restrito = (
+        comunidade is None and not p.get("independente") and not tcesp.compativel(p)
+    )
+    if restrito:
+        fonte = "TCE-SP"
     for k in keys:
+        if restrito and k not in ("rec", "des"):
+            faltantes.append(k)
+            continue
         dados = p
         if comunidade is not None:
             r = dados_abertos.quadro(comunidade, k)
@@ -99,7 +107,18 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
     fonte = rcl = "Siconfi"
     local = None
     oficial = not p.get("independente")
-    if comunidade is None and (not oficial or "aud" in keys) and p.get("locais"):
+    restrito = oficial and comunidade is None and not tcesp.compativel(p)
+    if restrito:
+        fonte = "TCE-SP"
+        st.info(
+            "Para órgão isolado ou intervalo fora do fechamento bimestral desde janeiro, o PDF inclui somente a execução da receita e da despesa do TCE-SP."
+        )
+    if (
+        not restrito
+        and comunidade is None
+        and (not oficial or "aud" in keys)
+        and p.get("locais")
+    ):
         opcoes = list(p["locais"])
         preferida = st.session_state.get("saldo_escolhido")
         escolha = st.selectbox(
@@ -112,12 +131,18 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
     if not oficial and comunidade is None and not local:
         st.info("Inclua os dados do mês em Relatórios antes de gerar o PDF.")
         return
-    if oficial and {"rec", "des"}.intersection(keys):
+    if oficial and not restrito and {"rec", "des"}.intersection(keys):
         opcoes = ["Siconfi", "TCE-SP"]
         preferida = p.get("preferida")
         idx = int(
             preferida == "TCE-SP"
-            or (not preferida and p["df_rreo"].empty and bool(p["tcesp"].get("partes")))
+            or (
+                not preferida
+                and any(
+                    k in keys and not p["tcesp"][tipo].empty
+                    for k, tipo in [("rec", "receitas"), ("des", "despesas")]
+                )
+            )
         )
         fonte = st.selectbox(
             "Fonte da execução da receita e da despesa", opcoes, index=idx
@@ -126,9 +151,9 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
             st.caption(
                 "A fonte selecionada vale para a execução da receita e da despesa. Os demais quadros mantêm suas próprias fontes."
             )
-    if oficial and "rcl" in keys and "rcl_tce" in p:
+    if oficial and not restrito and "rcl" in keys and "rcl_tce" in p:
         rcl = st.selectbox("Fonte da RCL", ["TCE-SP", "Siconfi"])
-    rgf = oficial and bool({"pessoal", "rgf"}.intersection(keys))
+    rgf = oficial and not restrito and bool({"pessoal", "rgf"}.intersection(keys))
     if rgf:
         a, b = st.columns(2)
         freq = a.selectbox(
@@ -151,7 +176,7 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
             st.warning(
                 "Ainda não há período encerrado para a periodicidade do RGF escolhida."
             )
-    if oficial:
+    if oficial and not restrito:
         st.caption(
             "O PDF reúne os quadros individuais em A4. RREO e RGF incluem todos os anexos disponíveis quando marcados."
         )
@@ -204,6 +229,12 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
         return
     st.success(f"{len(keys) - len(ausentes)} de {len(keys)} quadros no PDF.")
     periodo = f"B{p['bimestre']}" if oficial else f"M{p['mes']:02d}"
+    if oficial and "inicio" in p:
+        periodo = f"M{p['inicio']:02d}_M{p['fim']:02d}"
+        if p.get("orgao"):
+            periodo += "_Isolado_" + dados_abertos.normal(p["orgao"])[:60]
+    elif local:
+        periodo = f"M{local.get('inicio', 1):02d}_M{local['mes']:02d}_{local['tipo']}"
     nome = f"VS_{p['ibge']}_{p['ano']}_{periodo}_Quadros.pdf"
     previa.exibir(data, nome, "Visualizar", imprimir_agora=direto and not ausentes)
     if direto and ausentes:

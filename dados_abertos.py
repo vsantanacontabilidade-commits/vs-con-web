@@ -203,7 +203,7 @@ def ler_base(data, tipo, p):
             )
             if not df.mes.between(1, 12).all():
                 raise ValueError("Mês inválido")
-            df = df[df.mes <= 2 * p["bimestre"]]
+            df = df[df.mes.isin(tcesp.intervalo(p))]
             n += len(df)
             if n > 350000:
                 raise ValueError("Use um recorte menor.")
@@ -238,4 +238,4 @@ def ler_base(data, tipo, p):
         status[m, tipo] = f"CSV • {len(trecho)} registros"
     if len(bases) == len(t.get("partes", {})):
         raise ValueError("As competências importadas já estão preenchidas.")
-    return tcesp.montar(bases, status, p["bimestre"] * 2)
+    return tcesp.montar(bases, status, tcesp.intervalo(p)[-1])

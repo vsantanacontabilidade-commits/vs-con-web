@@ -27,7 +27,11 @@ def numero(x):
 
 
 def periodo(p, k):
+    if k in ("rec", "des") and "inicio" in p and "local" not in p:
+        return f"Acumulado de {p['inicio']:02d}/{p['ano']} a {p['fim']:02d}/{p['ano']}"
     if "local" in p:
+        if "inicio" in p["local"]:
+            return f"Acumulado de {p['local']['inicio']:02d}/{p['ano']} a {p['local']['mes']:02d}/{p['ano']}"
         return f"Acumulado até {p['local']['mes']:02d}/{p['ano']}"
     if k in ("pessoal", "rgf"):
         return (
@@ -89,7 +93,14 @@ def imprimir(p, k, rel):
         c.drawString(122, h - 54, titulo_relatorio)
         c.setFont("Helvetica", 10)
         c.drawRightString(w - 34, h - 53, periodo(p, k))
-        c.drawString(122, h - 73, ref)
+        cabecalho = ref
+        if p.get("orgao") and ref.startswith("TCE-SP"):
+            cabecalho += " • " + p["orgao"]
+        if "Consulta parcial" in nota:
+            cabecalho += " • PARCIAL"
+        c.setFont("Helvetica", min(10, 440 / stringWidth(cabecalho, "Helvetica", 1)))
+        c.drawString(122, h - 73, cabecalho)
+        c.setFont("Helvetica", 10)
         c.drawRightString(
             w - 34, h - 73, "Orçamentos fiscal e da seguridade social   |   R$ e %"
         )
