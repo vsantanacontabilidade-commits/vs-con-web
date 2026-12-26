@@ -35,3 +35,12 @@ Os anexos complementares usam os modelos de entrada do próprio sistema. Transcr
 
 - [MDF da STN](https://www.gov.br/tesouronacional/pt-br/contabilidade-e-custos/manuais/manual-de-demonstrativos-fiscais-mdf) e [15ª edição de 23/09/2026](https://sisweb.tesouro.gov.br/apex/cosis/manuais/mdf.v8). Os arquivos em modelos são recortes das Partes III e IV, com abas municipais selecionadas e ajustes de impressão. As linhas dos quadros complementares vêm das tabelas 8.3 e 12.2.
 - [API Siconfi](https://apidatalake.tesouro.gov.br/docs/siconfi/) e [instruções do RREO de 2026](https://siconfi.tesouro.gov.br/siconfi/pages/public/arquivo/conteudo/2026_Regras_Gerais_e_Instrucoes_de_preenchimento_RREO.pdf).
+
+## Execução mensal
+
+Acesse **Execução mensal** com o município, ano e bimestre desejados. A inclusão independe da disponibilidade do Siconfi.
+
+- **Inclusão manual** recebe a receita realizada líquida e as despesas empenhadas, liquidadas e pagas, acumuladas desde janeiro. Selecione o mês, indique se o dado é isolado ou consolidado e deixe em branco os valores desconhecidos.
+- **XML do AUDESP** recebe o BalanceteContabilGeral por conta contábil. A leitura é experimental, com testes de estrutura e sem homologação do XSD de 2026. Não há acesso ao ambiente de remessa do TCE. Verifique o [leiaute do exercício](https://www.tce.sp.gov.br/audesp/documentacao/xsds-audesp-balancetes-2026) e o [plano de contas](https://www.tce.sp.gov.br/audesp/documentacao/plano-contas-2026).
+- A rotina confere o descritor, saldos e movimentos de cada conta relevante, exige códigos de nove posições e evita somar contas sintéticas com as analíticas. Usa o saldo credor menos o devedor de 6212 e 6213 para receita líquida, 62213 para empenhos, 6221303 mais 6221304 para liquidações e 6221304 para pagamentos. Sem os saldos sintéticos necessários, o indicador fica indisponível. Confira lançamentos de encerramento e diferenças de escopo.
+- Em **Relatórios** ou **Impressão**, escolha a fonte. A conferência com o Anexo 1 do RREO compara apenas o consolidado no mês final do bimestre. RREO e RGF continuam vindos do Siconfi. A importação não altera as declarações. Use **Fontes e importação** para exportar os saldos antes de mudar de contexto ou sair. A aplicação não arquiva as inclusões de forma permanente.

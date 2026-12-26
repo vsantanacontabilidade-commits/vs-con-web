@@ -9,6 +9,7 @@ import streamlit as st
 from complementos import quadros
 
 REL = {
+    "aud": "Execução mensal e conferência com o RREO",
     "rec": "Execução orçamentária da receita",
     "des": "Execução orçamentária da despesa",
     "prec": "Projeção da receita",

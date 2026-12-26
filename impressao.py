@@ -25,6 +25,8 @@ def numero(x):
 
 
 def periodo(p, k):
+    if "local" in p:
+        return f"Acumulado até {p['local']['mes']:02d}/{p['ano']}"
     if k == "pessoal":
         return (
             f"{p['periodo']}º "
@@ -88,6 +90,12 @@ def imprimir(p, k, rel):
         c.line(34, 42, w - 34, 42)
         c.setFont("Helvetica", 8)
         fonte = "Dados informados" if "Complemento" in nota else "STN / Siconfi"
+        if "local" in p:
+            fonte = p["local"]["origem"] + (
+                " e STN / Siconfi"
+                if k == "aud" and len(blocos[0][1].columns) > 2
+                else ""
+            )
         c.drawString(
             34,
             26,
