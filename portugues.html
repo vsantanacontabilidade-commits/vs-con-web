@@ -1,0 +1,69 @@
+<script>
+(() => {
+  document.documentElement.lang = "pt-BR";
+  if (window.vsIdioma) return;
+  // Somente mensagens de interface. Não ler campos preenchidos nem alterar os dados das tabelas.
+  const termos = new Map(Object.entries({
+    "Skip to main content":"Ir para o conteúdo principal", "Sidebar":"Menu lateral",
+    "Collapse sidebar":"Recolher menu lateral", "Expand sidebar":"Expandir menu lateral",
+    "Open sidebar":"Abrir menu lateral", "Close sidebar":"Fechar menu lateral",
+    "Main menu":"Menu principal", "Link to heading":"Link para o título",
+    "Open":"Abrir", "Close":"Fechar", "Clear":"Limpar", "Clear value":"Limpar seleção",
+    "Select":"Selecionar", "Choose an option":"Escolha uma opção", "No results":"Nenhum resultado",
+    "No options":"Nenhuma opção", "Select an option":"Selecione uma opção",
+    "Show password":"Mostrar senha", "Hide password":"Ocultar senha",
+    "Press Enter to apply":"Pressione Enter para aplicar", "Press Enter to submit form":"Pressione Enter para enviar",
+    "Press Ctrl+Enter to submit form":"Pressione Ctrl+Enter para enviar",
+    "Upload":"Selecionar arquivo", "Upload files":"Selecionar arquivos", "Browse files":"Escolher arquivos",
+    "file upload":"Envio de arquivo", "File uploader":"Envio de arquivos", "Drop files here":"Solte os arquivos aqui",
+    "Drag and drop file here":"Arraste e solte o arquivo aqui", "Drag and drop files here":"Arraste e solte os arquivos aqui",
+    "Remove file":"Remover arquivo", "Delete file":"Excluir arquivo", "Remove":"Remover", "Cancel":"Cancelar",
+    "Download":"Baixar", "Download as CSV":"Baixar em CSV", "Download CSV":"Baixar CSV",
+    "Search":"Pesquisar", "Search in table":"Pesquisar na tabela", "Find":"Localizar",
+    "Fullscreen":"Tela cheia", "Full screen":"Tela cheia", "Exit fullscreen":"Sair da tela cheia",
+    "Enter fullscreen":"Abrir em tela cheia", "Expand":"Expandir", "Collapse":"Recolher",
+    "Show/hide columns":"Exibir ou ocultar colunas", "Show columns":"Exibir colunas",
+    "Hide column":"Ocultar coluna", "Pin column":"Fixar coluna", "Unpin column":"Desafixar coluna",
+    "Sort ascending":"Ordenar em ordem crescente", "Sort descending":"Ordenar em ordem decrescente",
+    "Clear sorting":"Remover ordenação", "Copy":"Copiar", "Copy to clipboard":"Copiar para a área de transferência",
+    "Next":"Próximo", "Previous":"Anterior", "Running...":"Processando…", "Stop":"Parar",
+    "Increment":"Aumentar", "Decrement":"Diminuir", "Increment value":"Aumentar valor", "Decrement value":"Diminuir valor",
+    "Empty":"Vazio", "No data":"Sem dados", "No rows":"Sem linhas", "Dataframe":"Tabela de dados"
+  }));
+  function traduzir(s) {
+    if (!s) return s;
+    const t = s.trim();
+    if (termos.has(t)) return s.replace(t, termos.get(t));
+    return s.replace(/^(?:Limit )?(\d+(?:\.\d+)?)\s*(KB|MB|GB) per file/i,"$1 $2 por arquivo")
+      .replace(/^File must be (.+) or smaller\.?$/,"O arquivo deve ter no máximo $1.")
+      .replace(/^.+ is not an allowed file type\.?$/,"Formato de arquivo não permitido.")
+      .replace(/^Remove file (.+)$/,"Remover arquivo $1");
+  }
+  const attrs = ["aria-label","title","placeholder","aria-description","aria-valuetext"];
+  function aplicar(node) {
+    if (node.nodeType === 3) {
+      if (!node.parentElement || node.parentElement.closest("script,style,code,pre,textarea,[role=gridcell],[role=option],[data-testid=stIconMaterial],[data-testid=stFileUploaderFileName]")) return;
+      const valor = traduzir(node.data);
+      if (valor !== node.data) node.data = valor;
+    } else if (node.nodeType === 1) {
+      for (const key of attrs) {
+        const old = node.getAttribute(key);
+        if (old && traduzir(old) !== old) node.setAttribute(key,traduzir(old));
+      }
+    }
+  }
+  function percorrer(root) {
+    aplicar(root);
+    const walker = document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) aplicar(walker.currentNode);
+  }
+  percorrer(document.body);
+  window.vsIdioma = new MutationObserver(changes => {
+    for (const change of changes) {
+      if (change.type === "childList") change.addedNodes.forEach(percorrer);
+      else aplicar(change.target);
+    }
+  });
+  window.vsIdioma.observe(document.body,{subtree:true,childList:true,characterData:true,attributeFilter:attrs});
+})();
+</script>

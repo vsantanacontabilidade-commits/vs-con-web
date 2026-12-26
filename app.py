@@ -27,6 +27,7 @@ st.set_page_config(
 )
 
 BASE_DIR = Path(__file__).resolve().parent
+st.html(BASE_DIR / "portugues.html", unsafe_allow_javascript=True)
 
 LOGO_CANDIDATES = [
     BASE_DIR / "Logo nova VS.JPG",
@@ -179,8 +180,8 @@ def ler_xml_audesp(conteudo_bytes: bytes, nome_arquivo: str) -> pd.DataFrame:
                         reg[filho.tag.split("}")[-1]] = filho.text.strip()
                 if len(reg) >= 3:
                     linhas.append(reg)
-    except Exception as e:
-        st.error(f"Erro ao ler XML '{nome_arquivo}': {e}")
+    except Exception:
+        st.error("Não foi possível ler o XML. Confira o formato do arquivo.")
     return pd.DataFrame(linhas)
 
 
@@ -278,6 +279,10 @@ def tela_login() -> None:
                 else:
                     st.error("Acesso recusado. Após 5 erros, aguarde 15 minutos.")
 
+        st.caption(
+            "Para trocar sua senha, entre no sistema e selecione Alterar senha no menu lateral."
+        )
+
 
 def carregar(nome, ibge, ano, bim, freq, per, consultar=True):
     p = dict(
@@ -330,7 +335,10 @@ def entrada_execucao(p, ctx):
             "Use o arquivo BalanceteContabilGeral enviado ao TCE-SP. Confira os saldos antes de utilizá-los."
         )
         arq = st.file_uploader(
-            "Balancete mensal • até 20 MB", type=["xml"], key="xml" + ctx
+            "Balancete mensal • até 20 MB",
+            type=["xml"],
+            max_upload_size=20,
+            key="xml" + ctx,
         )
         if arq and st.button("Validar e importar XML"):
             try:
@@ -482,7 +490,29 @@ def fontes(p, ctx):
     with st.expander("Dados brutos • Siconfi"):
         for key in ("df_rreo", "df_rgf_e", "df_rgf_l"):
             if not p[key].empty:
-                st.dataframe(p[key], hide_index=True)
+                st.dataframe(
+                    p[key].rename(
+                        columns={
+                            "exercicio": "Exercício",
+                            "periodo": "Período",
+                            "periodicidade": "Periodicidade",
+                            "instituicao": "Instituição",
+                            "cod_ibge": "Código IBGE",
+                            "uf": "UF",
+                            "populacao": "População",
+                            "anexo": "Anexo",
+                            "esfera": "Esfera",
+                            "rotulo": "Rótulo",
+                            "coluna": "Coluna",
+                            "cod_conta": "Código da conta",
+                            "conta": "Conta",
+                            "valor": "Valor",
+                            "co_poder": "Poder",
+                            "demonstrativo": "Demonstrativo",
+                        }
+                    ),
+                    hide_index=True,
+                )
     st.download_button(
         "Exportar bases consultadas em Excel",
         gerar_excel_bytes(p),
@@ -673,9 +703,23 @@ def visualizar(p, impressao):
 
 def main():
     if not auth.inicializar():
-        st.warning(
-            "Acesso suspenso até o responsável configurar VS_ADMIN_PASSWORD nos segredos da hospedagem e reiniciar o aplicativo."
-        )
+        _, centro, _ = st.columns([1, 4, 1])
+        with centro:
+            st.markdown(
+                '<div class="vs-cabecalho"><div><h1>VS Con</h1><p>Gestão fiscal municipal</p></div></div>',
+                unsafe_allow_html=True,
+            )
+            st.subheader("Primeiro acesso")
+            st.info("Aguardando a configuração da senha inicial pelo administrador.")
+            with st.expander("Onde cadastrar a primeira senha?", expanded=True):
+                st.markdown("""1. Entre no [painel do Streamlit](https://share.streamlit.io/) com a conta responsável pelo VS Con.
+2. Ao lado de **vs-con-web**, abra **⋮** e escolha **Configurações** (*Settings*).
+3. Na aba **Segredos** (*Secrets*), adicione a chave `VS_ADMIN_PASSWORD` e atribua uma senha exclusiva de 15 a 256 caracteres entre aspas. Preserve as demais configurações.
+4. Clique em **Salvar** (*Save*) e, no menu **⋮**, escolha **Reiniciar aplicativo** (*Reboot app*).
+5. Volte ao VS Con e entre com o usuário `admin` e a senha cadastrada.""")
+            st.caption(
+                "Depois de entrar, use o menu lateral → Alterar senha → Salvar e sair. A senha é pessoal e deve permanecer em sigilo."
+            )
         return
     ss = st.session_state
     user = auth.sessao(ss.get("ticket"))

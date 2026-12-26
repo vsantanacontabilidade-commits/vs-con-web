@@ -196,6 +196,9 @@ def sair():
 
 
 def senha(user):
+    st.caption(
+        "Digite sua senha atual e confirme a nova senha. Ao salvar, entre novamente com a nova senha."
+    )
     with st.form("senha", clear_on_submit=True):
         atual = st.text_input("Senha atual", type="password", max_chars=256)
         p = st.text_input(
@@ -241,7 +244,7 @@ def administrar(user, municipios):
                     if sql(
                         "SELECT id FROM usuarios WHERE lower(username)=?", login
                     ).fetchone():
-                        st.error("Login em uso.")
+                        st.error("Esse nome de usuário já está em uso.")
                     else:
                         sql(
                             """INSERT INTO usuarios(username,nome,senha_hash,perfil,municipio_nome,municipio_ibge,ativo,criado_em)
@@ -269,7 +272,19 @@ def administrar(user, municipios):
             ).fetchall()
         ]
     if rows:
-        st.dataframe(rows, hide_index=True)
+        st.dataframe(
+            [
+                {
+                    "Código": r["id"],
+                    "Usuário": r["username"],
+                    "Nome": r["nome"],
+                    "Município": r["municipio_nome"],
+                    "Situação": "Ativo" if r["ativo"] else "Suspenso",
+                }
+                for r in rows
+            ],
+            hide_index=True,
+        )
         row = st.selectbox(
             "Gerenciar acesso", rows, format_func=lambda r: r["username"]
         )
@@ -284,4 +299,16 @@ def administrar(user, municipios):
                 registrar(sql, user["id"], "Alteração de acesso de " + row["username"])
             st.rerun()
     with st.expander("Últimos eventos • UTC"):
-        st.dataframe(eventos, hide_index=True)
+        st.dataframe(
+            [
+                {
+                    "Data e hora (UTC)": datetime.fromisoformat(e["momento"]).strftime(
+                        "%d/%m/%Y %H:%M:%S"
+                    ),
+                    "Código do usuário": e["usuario"],
+                    "Evento": e["evento"],
+                }
+                for e in eventos
+            ],
+            hide_index=True,
+        )
