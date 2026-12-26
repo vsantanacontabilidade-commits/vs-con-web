@@ -596,9 +596,12 @@ def entrada_execucao(p, ctx):
     else:
         with st.form("manual" + ctx, clear_on_submit=True):
             m = p["mes"]
-            tipo = st.selectbox("Abrangência", ["Consolidado", "Isolado"])
+            grupo_manual = st.selectbox(
+                "Abrangência", ["Consolidado", *tcesp.CATEGORIAS]
+            )
+            tipo = "Consolidado" if grupo_manual == "Consolidado" else "Isolado"
             ent = st.text_input(
-                "Código da entidade • obrigatório para isolado", max_chars=10
+                "Código da entidade • obrigatório exceto no consolidado", max_chars=10
             ).strip()
             campos = [
                 st.text_input(c + " (R$)", placeholder="1.234,56", max_chars=26)
@@ -623,6 +626,7 @@ def entrada_execucao(p, ctx):
                         tipo=tipo,
                         entidades=ent if tipo == "Isolado" else "",
                         origem="Manual",
+                        grupo=grupo_manual if tipo == "Isolado" else "",
                         valores=v,
                     )
                     fontes[audesp.descricao(x)] = x
@@ -916,11 +920,20 @@ def visualizar(p, k, poder="E"):
                 "O balancete selecionado não contém os saldos necessários para este relatório."
             )
             return
-        st.warning(
-            "Sem dados suficientes para este relatório. Confira a competência ou escolha Inclusão manual em Origem dos dados."
-            if k in ("rec", "des")
-            else "Sem dados suficientes para este relatório."
-        )
+        if k in ("rec", "des") and escolha == "TCE-SP":
+            meses = tcesp.intervalo(p)
+            status = p["tcesp"].get("status", {})
+            detalhe = (
+                f" • {status[meses.start, tipo]}"
+                if len(meses) == 1 and (meses.start, tipo) in status
+                else ""
+            )
+            sujeito = " de " + p["orgao"] if p.get("orgao") else ""
+            st.warning(
+                f"Sem registros de {tipo}{sujeito} no TCE-SP para o período escolhido{detalhe}. Confira os meses recebidos ou importe a base. A ausência de registros não indica valor zero."
+            )
+        else:
+            st.warning("Sem dados suficientes para este relatório.")
         if k in ("educ", "eti", "saude", "fundeb") and p["ano"] == 2026:
             st.info(
                 "Em Relatórios → Importar e exportar dados, complete o Anexo "
@@ -1279,10 +1292,12 @@ def main():
         fim = d.number_input(
             "Mês final", 1, 12, value=ss.get("ate_mes", 10), step=1, key="ate_exec"
         )
-        isolado = (
-            e.selectbox("Abrangência", ["Consolidado", "Isolado"], key="ambito_exec")
-            == "Isolado"
+        grupo = e.selectbox(
+            "Abrangência",
+            ["Consolidado", *tcesp.CATEGORIAS, "Isolado por nome"],
+            key="ambito_exec",
         )
+        isolado = grupo != "Consolidado"
         if fim < inicio:
             st.error("O mês final deve ser igual ou posterior ao mês inicial.")
             return
@@ -1389,23 +1404,36 @@ def main():
             if not isolado:
                 fontes(p, ctx)
     if isolado:
-        orgaos = tcesp.orgaos(p)
+        filtro = grupo if grupo in tcesp.CATEGORIAS else None
+        orgaos = tcesp.orgaos(p, filtro)
+        if filtro:
+            resultado.caption(
+                "Agrupamento sugerido pelo nome publicado. Para pesquisar em todos os órgãos, use Isolado por nome."
+            )
+        orgao = None
         if orgaos:
             orgao = resultado.selectbox(
                 "Órgão",
                 orgaos,
-                index=None,
-                placeholder="Selecione a prefeitura, a câmara ou outro órgão",
-                key="orgao_" + ctx,
+                index=0 if len(orgaos) == 1 else None,
+                placeholder="Selecione o órgão",
+                key=f"orgao_{ctx}_{grupo}",
             )
-        else:
-            orgao = None
         if not orgao:
-            resultado.info(
-                "Escolha o órgão para ver os valores isolados."
-                if orgaos
-                else "Consulte ou importe os dados do TCE-SP para listar os órgãos."
-            )
+            if orgaos:
+                resultado.info("Escolha o órgão para ver os valores isolados.")
+            elif filtro and tcesp.orgaos(p):
+                resultado.warning(
+                    f"Nenhum nome encontrado em {grupo} no período. Confira a lista em Isolado por nome."
+                )
+            elif p.get("consultado"):
+                resultado.warning(
+                    "O TCE-SP não retornou registros para identificar os órgãos. Confira a situação dos meses abaixo ou importe a base municipal."
+                )
+            else:
+                resultado.info(
+                    "Consulte ou importe os dados do TCE-SP para listar os órgãos."
+                )
             if p.get("consultado"):
                 cobertura(p)
             return

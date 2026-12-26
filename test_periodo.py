@@ -59,3 +59,18 @@ class Periodo(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             audesp.recorte(x, [dict(anterior, entidades="2")], 3)
+
+    def test_categorias(self):
+        nomes = [
+            "PREFEITURA MUNICIPAL",
+            "CAMARA MUNICIPAL",
+            "SAAE",
+            "Instituto de Previdência",
+            "Fundação Cultural",
+        ]
+        for nome, grupo in zip(nomes, tcesp.CATEGORIAS):
+            self.assertEqual(tcesp.categoria(nome), grupo)
+        self.assertEqual(tcesp.orgaos(self.p, "Prefeitura"), ["Prefeitura"])
+        self.assertEqual(tcesp.orgaos(self.p, "Câmara"), ["Câmara"])
+        self.assertEqual(tcesp.orgaos(self.p, "Autarquias"), [])
+        self.assertEqual(len(tcesp.orgaos(self.p)), 2)

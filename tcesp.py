@@ -3,6 +3,7 @@
 import json
 import re
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal, InvalidOperation
 
@@ -195,16 +196,39 @@ def situacao(p):
     )
 
 
-def orgaos(p):
-    return sorted(
+CATEGORIAS = ("Prefeitura", "Câmara", "Autarquias", "Institutos", "Outros órgãos")
+
+
+def categoria(nome):
+    """Sugestão pelo nome publicado, sem alterar a identificação do órgão."""
+    texto = (
+        unicodedata.normalize("NFKD", nome.upper()).encode("ascii", "ignore").decode()
+    )
+    for grupo, padrao in zip(
+        CATEGORIAS,
+        (
+            r"\b(?:PREFEITURA|PREF|PM)\b",
+            r"\b(?:CAMARA|CAM|CM)\b",
+            r"\b(?:AUTARQUIA|SAAE|SAE|DAAE|DAE|SERVICO AUTONOMO)\b",
+            r"\b(?:INSTITUTO|INST|IPREM|IPREV)\b",
+        ),
+    ):
+        if re.search(padrao, texto):
+            return grupo
+    return "Outros órgãos"
+
+
+def orgaos(p, grupo=None):
+    nomes = sorted(
         {
             str(v).strip()
             for t in TIPOS
-            for v in p["tcesp"][t].get("orgao", [])
+            for v in movimentos(p, t).get("orgao", [])
             if pd.notna(v) and str(v).strip()
         },
         key=str.casefold,
     )
+    return [n for n in nomes if not grupo or categoria(n) == grupo]
 
 
 def movimentos(p, tipo):

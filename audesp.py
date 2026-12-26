@@ -163,7 +163,7 @@ def recorte(x, saldos, inicio):
         v
         for v in saldos
         if v["mes"] == inicio - 1
-        and all(v.get(c) == x.get(c) for c in ("tipo", "origem", "entidades"))
+        and all(v.get(c) == x.get(c) for c in ("tipo", "origem", "entidades", "grupo"))
     ]
     if len(anteriores) != 1:
         raise ValueError(
@@ -177,7 +177,8 @@ def recorte(x, saldos, inicio):
 
 
 def descricao(x):
-    return f"{x['origem']} · {x['tipo']} · mês {x['mes']:02d}" + (
+    grupo = (" · " + x["grupo"]) if x.get("grupo") else ""
+    return f"{x['origem']} · {x['tipo']}{grupo} · mês {x['mes']:02d}" + (
         f" · entidade {x['entidades']}"
         if x.get("entidades") and len(x["entidades"]) < 22
         else ""
