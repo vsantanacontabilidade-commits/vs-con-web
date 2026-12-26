@@ -29,7 +29,7 @@ def numero(x):
 def periodo(p, k):
     if "local" in p:
         return f"Acumulado até {p['local']['mes']:02d}/{p['ano']}"
-    if k == "pessoal":
+    if k in ("pessoal", "rgf"):
         return (
             f"{p['periodo']}º "
             + ("quadrimestre" if p["freq"] == "Q" else "semestre")
@@ -44,7 +44,7 @@ def mes(c, p, k):
         return c
     fim = (
         p["bimestre"] * 2
-        if k != "pessoal"
+        if k not in ("pessoal", "rgf")
         else p["periodo"] * (4 if p["freq"] == "Q" else 6)
     )
     y, n = divmod(p["ano"] * 12 + fim - 1 - int(m[1] or 0), 12)

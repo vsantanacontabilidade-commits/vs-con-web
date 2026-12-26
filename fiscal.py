@@ -26,6 +26,8 @@ REL = {
     "saude": "Aplicação em Saúde",
     "orc": "Resultado da Execução Orçamentária",
     "aud": "Execução mensal e conferência com o RREO",
+    "rreo": "RREO • Relatório Resumido da Execução Orçamentária",
+    "rgf": "RGF • Relatório de Gestão Fiscal",
 }
 MDF = "https://www.gov.br/tesouronacional/pt-br/contabilidade-e-custos/manuais/manual-de-demonstrativos-fiscais-mdf"
 API = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt/"
@@ -145,6 +147,12 @@ def proj(x, b):
 def relatorio(p, k, poder="E"):
     b = p["bimestre"]
     d = p["df_rreo"]
+    if k in ("rreo", "rgf"):
+        return demonstrativo(
+            d if k == "rreo" else p["df_rgf_" + poder.lower()],
+            None,
+            "" if k == "rreo" else poder,
+        )
     a = anexo(d, 1)
     rec, des, pag = conta(a)
     blocos = []
@@ -301,7 +309,7 @@ def relatorio(p, k, poder="E"):
                 tabela(f[f.conta.str.contains(termo, case=False)]),
             )
             ref = "RREO • Anexo 14 • Demonstrativo simplificado"
-            nota = f"Síntese publicada. Para o detalhamento do Anexo {n}, importe os dados em Fontes e importação."
+            nota = f"Síntese publicada. Para o detalhamento do Anexo {n}, importe os dados no Painel."
     elif k == "pessoal":
         ref = "RGF • Anexo 1 • " + ("Executivo" if poder == "E" else "Legislativo")
         f = anexo(p["df_rgf_" + poder.lower()], 1)
@@ -316,3 +324,27 @@ def relatorio(p, k, poder="E"):
             dados["cod_conta"] = "RP"
         add(REL[k], tabela(dados))
     return ref, nota, blocos
+
+
+def demonstrativo(df, selecionado, poder):
+    partes = []
+    if df.empty:
+        return "Siconfi", "Sem declaração no período.", []
+    if selecionado:
+        df = df[df.anexo.eq(selecionado)]
+    if "rotulo" not in df:
+        df = df.assign(rotulo="Padrão")
+    for anexo_nome, grupo in df.groupby("anexo", sort=True):
+        for rotulo, linhas in grupo.groupby("rotulo", sort=False, dropna=False):
+            titulo = str(anexo_nome)
+            if pd.notna(rotulo) and rotulo not in ("", "Padrão"):
+                titulo += " • " + str(rotulo)
+            partes.append((titulo, tabela(linhas)))
+    ref = "Siconfi • " + (
+        {"E": "Poder Executivo", "L": "Poder Legislativo"}.get(poder, "Município")
+    )
+    return (
+        ref,
+        "Dados declarados disponíveis na consulta. Traço indica valor ausente. Os anexos não retornados pelo Siconfi não integram esta cópia.",
+        partes,
+    )

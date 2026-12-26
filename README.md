@@ -24,7 +24,12 @@ Em **Painel → Origem dos dados → Planilha de resultados**, selecione municí
 
 ## Consultas e impressão
 
-Escolha município, exercício, bimestre e periodicidade do RGF. Consulte os dados oficiais. O período do RGF é o último quadrimestre ou semestre completo até aquele bimestre no exercício. A periodicidade deve corresponder à adotada pelo ente. O painel informa ausências. O botão de atualização refaz as consultas. Em **Relatórios**, escolha o tema. **Impressão** mantém a seleção e prepara o PDF. Selecione o Poder no relatório de pessoal.
+Escolha município e exercício. Em **Relatórios** ou **Impressão**, selecione o relatório desejado. Use **Alterar período** para ajustar o intervalo da consulta geral. O painel usa o último mês de cada bimestre como encerramento do intervalo.
+
+- **RREO • Relatório Resumido da Execução Orçamentária** solicita o bimestre.
+- **RGF • Relatório de Gestão Fiscal** solicita o quadrimestre ou semestre e o Poder. **Despesa com Pessoal** usa esses mesmos parâmetros.
+- Após consultar o RREO ou o RGF, escolha todos os anexos disponíveis ou apenas um. A cópia em PDF reúne os dados retornados pelo Siconfi. Os modelos municipais do MDF continuam nos relatórios individuais.
+- A consulta geral não requisita o RGF. Para exportar a declaração do RGF em Excel, abra **Dados da declaração** no relatório correspondente.
 
 Em **Consultar dados oficiais**, o sistema busca receitas e despesas mensais no Portal da Transparência Municipal do TCE-SP até o fim do bimestre. Em **Relatórios**, selecione **Execução da Receita** ou **Execução da Despesa** e escolha **TCE-SP** em **Fonte da execução**. Confira os meses recebidos em **Painel**. Use **Buscar meses pendentes no TCE-SP** para completar uma consulta parcial. Ao importar um retorno do portal, confira o município e o exercício. As fontes permanecem separadas para evitar duplicidade.
 

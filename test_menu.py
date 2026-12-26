@@ -1,0 +1,54 @@
+import os
+import secrets
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import pandas as pd
+from streamlit.testing.v1 import AppTest
+
+import acesso
+import fiscal
+
+
+class Menu(unittest.TestCase):
+    def test_filtros(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(
+                os.environ,
+                dict(
+                    VS_ADMIN_PASSWORD=secrets.token_urlsafe(20),
+                    DATABASE_URL="",
+                    VS_ADMIN_TOTP="",
+                    VS_DB_PATH=tmp + "/db",
+                ),
+            ),
+        ):
+            acesso.inicializar.clear()
+            at = AppTest.from_file("app.py", default_timeout=15).run()
+            at.text_input[0].input("admin")
+            at.text_input[1].input(os.environ["VS_ADMIN_PASSWORD"])
+            at.button[0].click().run()
+            at.sidebar.radio[0].set_value("Relatórios").run()
+            for k, especificos in [
+                ("rreo", {"Bimestre"}),
+                ("rgf", {"Período", "Poder"}),
+                ("rec", set()),
+            ]:
+                at.selectbox(key="tema_oficial").select(k).run()
+                self.assertFalse(at.exception)
+                self.assertEqual(
+                    {x.label for x in at.selectbox}
+                    & {"RREO", "RGF", "Bimestre", "Período", "Poder"},
+                    especificos,
+                )
+            acesso.inicializar.clear()
+
+    def test_anexos(self):
+        df = pd.DataFrame(
+            [["A", "X", "Receita", "Valor", 1], ["B", "Y", "Despesa", "Valor", 2]],
+            columns=["anexo", "cod_conta", "conta", "coluna", "valor"],
+        )
+        self.assertEqual(len(fiscal.demonstrativo(df, None, "")[2]), 2)
+        self.assertEqual(fiscal.demonstrativo(df, "B", "E")[2][0][1].iloc[0, 1], 2)

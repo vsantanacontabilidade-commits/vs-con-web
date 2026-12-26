@@ -373,7 +373,9 @@ def gerar_excel_bytes(pack: dict) -> bytes:
             {
                 "Município": [pack["mun_nome"]],
                 "Exercício": [pack["ano"]],
-                "Bimestre": [pack["bimestre"]],
+                "Período": [
+                    periodo(pack, "rgf" if pack["freq"] in ("Q", "S") else "rec")
+                ],
             }
         ).to_excel(writer, sheet_name="Referência", index=False)
         marcar_planilha(writer.sheets["Referência"], "E1")
@@ -386,7 +388,10 @@ def gerar_excel_bytes(pack: dict) -> bytes:
             ("SICONFI_RGF_Executivo", pack["df_rgf_e"]),
             ("SICONFI_RGF_Legislativo", pack["df_rgf_l"]),
             ("RCL_mensal", pack.get("rcl_tce", pd.DataFrame())),
-            ("Cobertura_TCE", tcesp.situacao(pack)),
+            (
+                "Cobertura_TCE",
+                tcesp.situacao(pack) if pack["freq"] == "B" else pd.DataFrame(),
+            ),
             ("TCESP_Despesas", pack["tcesp"]["despesas"]),
             ("TCESP_Receitas", pack["tcesp"]["receitas"]),
         ):
@@ -545,28 +550,16 @@ def carregar(nome, ibge, ano, bim, freq, per, consultar=True):
         tcesp={"receitas": pd.DataFrame(), "despesas": pd.DataFrame()},
         avisos=[],
     )
-    for campo, poder, titulo in [
-        ("df_rreo", "", "RREO"),
-        ("df_rgf_e", "E", "RGF Executivo"),
-        ("df_rgf_l", "L", "RGF Legislativo"),
-    ]:
+    for campo in ("df_rreo", "df_rgf_e", "df_rgf_l"):
         p[campo] = pd.DataFrame()
-        if not consultar:
-            continue
-        if poder and not per:
-            p["avisos"].append(titulo + " • nenhum período encerrado na competência.")
-            continue
+    if consultar:
         try:
-            df = f.consultar(
-                ibge, ano, per if poder else bim, poder, freq if poder else "B"
-            )
-            p[campo] = df
-            if df.empty:
-                p["avisos"].append(titulo + " • sem declaração para o período.")
+            p["df_rreo"] = f.consultar(ibge, ano, bim, "", "B")
+            if p["df_rreo"].empty:
+                p["avisos"].append("Siconfi • sem declaração para o período.")
         except (requests.RequestException, ValueError, KeyError, TypeError):
             p["avisos"].append(
-                titulo
-                + " • falha na consulta ou resposta incompatível. Tente novamente."
+                "Siconfi • falha na consulta ou resposta incompatível. Tente novamente."
             )
     return p
 
@@ -841,13 +834,11 @@ def painel(p):
         ("df_rreo", "Balanço orçamentário", 1),
         ("df_rreo", "Resultados primário e nominal", 6),
         ("df_rreo", "Demonstrativo simplificado", 14),
-        ("df_rgf_e", "Pessoal • Executivo", 1),
-        ("df_rgf_l", "Pessoal • Legislativo", 1),
     ]:
         rows.append(
             [
                 label,
-                "RREO" if key == "df_rreo" else "RGF",
+                "RREO",
                 str(n),
                 "Disponível" if not f.anexo(p[key], n).empty else "Sem dados",
             ]
@@ -859,9 +850,8 @@ def painel(p):
     )
 
 
-def visualizar(p, impressao):
+def selecionar_relatorio(independente, impressao):
     st.subheader("Impressão individual" if impressao else "Relatórios")
-    independente = p.get("independente", False)
     opcoes = (
         {**{k: f.REL[k] for k in audesp.OPCOES}, "aud": "Resumo da execução mensal"}
         if independente
@@ -874,21 +864,18 @@ def visualizar(p, impressao):
         keys,
         index=keys.index(ultimo) if ultimo in keys else 0,
         format_func=opcoes.get,
+        key="tema_mensal" if independente else "tema_oficial",
     )
     st.session_state.ultimo = k
+    return k
+
+
+def visualizar(p, impressao, k=None, poder="E"):
+    independente = p.get("independente", False)
+    if k is None:
+        k = selecionar_relatorio(independente, impressao)
     if impressao:
         acao = st.selectbox("Ação de impressão", ["Visualizar", "Gerar em PDF"])
-    poder = "E"
-    if k == "pessoal":
-        poder = st.radio(
-            "Poder",
-            ["E", "L"],
-            format_func=lambda x: "Executivo" if x == "E" else "Legislativo",
-            horizontal=True,
-        )
-        if not p["periodo"]:
-            st.warning("Ainda não há período encerrado para o RGF selecionado.")
-            return
     escolha = None
     x = None
     if independente:
@@ -946,7 +933,19 @@ def visualizar(p, impressao):
     incompleto = False
     if k == "rcl" and "rcl_tce" in p:
         escolha = st.selectbox("Fonte da RCL", ["TCE-SP", "Siconfi • RREO"])
-    if k == "rcl" and escolha == "TCE-SP":
+    if k in ("rgf", "rreo"):
+        df = p["df_rreo"] if k == "rreo" else p["df_rgf_" + poder.lower()]
+        if df.empty:
+            return
+        anexo = st.selectbox(
+            "Anexo",
+            ["Todos os anexos disponíveis", *sorted(df.anexo.unique())],
+            key="anexo_" + k,
+        )
+        r = f.demonstrativo(
+            df, None if anexo == "Todos os anexos disponíveis" else anexo, poder
+        )
+    elif k == "rcl" and escolha == "TCE-SP":
         r = (
             "TCE-SP • RCL mensal",
             "Origem dos valores • "
@@ -1003,7 +1002,7 @@ def visualizar(p, impressao):
         f"VS_{p['ibge']}_{p['ano']}_"
         + (
             f"{p['freq']}{p['periodo']}_{poder}"
-            if k == "pessoal"
+            if k in ("pessoal", "rgf")
             else "Mensal"
             if independente
             else f"B{p['bimestre']}"
@@ -1012,6 +1011,8 @@ def visualizar(p, impressao):
         + ("_TCESP" if escolha == "TCE-SP" else "")
         + f"_{k}.pdf"
     )
+    if k in ("rgf", "rreo") and anexo != "Todos os anexos disponíveis":
+        nome = nome[:-4] + "_" + anexo.replace(" ", "_") + ".pdf"
     original = None if x or escolha == "TCE-SP" else arquivo(p, k, poder)
     formato = None
     if original:
@@ -1102,6 +1103,79 @@ def quadro_resultados(area, nome, ibge, ano, m):
     previa.exibir(quadros[codigo], f"VS_{codigo}_Resultados.pdf", acao, "A3")
 
 
+def consulta_fiscal(nome, ibge, ano, k, impressao):
+    ss = st.session_state
+    if k == "rreo":
+        per = st.selectbox(
+            "Bimestre",
+            list(BIMESTRES_LABEL),
+            index=ss.get("bim_ativo", 5) - 1,
+            format_func=BIMESTRES_LABEL.get,
+            key="bimestre_rreo",
+        )
+        freq, poder = "B", ""
+    else:
+        periodos = {
+            ("Q", 1): "1º quadrimestre • jan–abr",
+            ("Q", 2): "2º quadrimestre • mai–ago",
+            ("Q", 3): "3º quadrimestre • set–dez",
+            ("S", 1): "1º semestre • jan–jun",
+            ("S", 2): "2º semestre • jul–dez",
+        }
+        a, b = st.columns(2)
+        freq, per = a.selectbox(
+            "Período",
+            list(periodos),
+            index=list(periodos).index(ss.get("periodo_pessoal", ("Q", 2))),
+            format_func=periodos.get,
+            key="periodo_rgf",
+        )
+        poder = b.selectbox(
+            "Poder",
+            ["E", "L"],
+            index=int(ss.get("poder_ativo", "E") == "L"),
+            format_func={"E": "Executivo", "L": "Legislativo"}.get,
+            key="poder_rgf",
+        )
+        ss.periodo_pessoal = (freq, per)
+        ss.poder_ativo = poder
+    chave = (ibge, ano, per, poder, freq)
+    atual = ss.get("consulta_fiscal", {})
+    pronto = atual.get("chave") == chave
+    if st.button(
+        "Atualizar consulta" if pronto else "Consultar dados oficiais", type="primary"
+    ):
+        with st.spinner("Consultando o Siconfi…"):
+            try:
+                if pronto:
+                    f.consultar.clear(*chave)
+                dados = f.consultar(*chave)
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                st.warning(
+                    "Não foi possível atualizar o demonstrativo. Tente novamente."
+                )
+                return
+            ss.consulta_fiscal = {"chave": chave, "dados": dados}
+            st.rerun()
+    if not pronto:
+        return
+    if atual["dados"].empty:
+        st.info("O Siconfi não retornou declaração para o período selecionado.")
+        return
+    bim = per if k == "rreo" else per * (2 if freq == "Q" else 3)
+    p = carregar(nome, ibge, ano, bim, freq, per, False)
+    p["df_rreo" if k == "rreo" else "df_rgf_" + poder.lower()] = atual["dados"]
+    visualizar(p, impressao, k, poder)
+    if k == "rgf":
+        with st.expander("Dados da declaração"):
+            st.dataframe(atual["dados"], hide_index=True)
+            st.download_button(
+                "Exportar declaração em Excel",
+                gerar_excel_bytes(p),
+                file_name=f"VS_{ibge}_{ano}_RGF_{freq}{per}_{poder}.xlsx",
+            )
+
+
 def main():
     if not auth.inicializar():
         _, centro, _ = st.columns([1, 4, 1])
@@ -1185,7 +1259,7 @@ def main():
     elif independente:
         a, b, c = st.columns([2, 1, 1.5])
     else:
-        a, b, c, d = st.columns([2, 1, 1.7, 1.5])
+        a, b = st.columns([2, 1])
     if admin:
         nome = a.selectbox("Município", list(MUNICIPIOS))
     else:
@@ -1236,46 +1310,38 @@ def main():
             }
             visualizar(p, area == "Impressão")
         return
-    bim = c.selectbox(
-        "RREO", list(BIMESTRES_LABEL), index=4, format_func=BIMESTRES_LABEL.get
-    )
-    freq = d.selectbox(
-        "RGF",
-        ["Q", "S"],
-        format_func=lambda x: "Quadrimestral" if x == "Q" else "Semestral",
-    )
-    per = bim // (2 if freq == "Q" else 3)
-    ctx = f"{ibge} / {ano} / B{bim} / {freq}{per}"
+    impressao = area == "Impressão"
+    k = None if area == "Painel" else selecionar_relatorio(False, impressao)
+    if k in ("rreo", "rgf", "pessoal"):
+        consulta_fiscal(nome, ibge, ano, k, impressao)
+        return
+    anterior_bim = ss.get("bim_ativo", 5)
+    with st.expander("Alterar período"):
+        bim = st.selectbox(
+            "Período da consulta",
+            list(BIMESTRES_LABEL),
+            index=anterior_bim - 1,
+            format_func=lambda n: "Janeiro a " + tcesp.MESES[2 * n - 1],
+            key="periodo_geral",
+        )
+    ss.bim_ativo = bim
+    st.caption(f"Dados de janeiro a {tcesp.MESES[2 * bim - 1]} de {ano}")
+    freq, per = "B", bim
+    ctx = f"{ibge} / {ano} / B{bim}"
     if ss.get("ctx") != ctx:
         ss.pop("arquivo_atual", None)
         ss.pop("pdf_atual", None)
         ss.pop("pack", None)
         ss.ctx = ctx
-    st.caption(
-        "RGF até o fechamento do bimestre • "
-        + (
-            str(per) + ("º quadrimestre" if freq == "Q" else "º semestre")
-            if per
-            else "nenhum período completo"
-        )
-    )
     if st.button(
         "Atualizar consulta"
         if ss.get("pack", {}).get("consultado")
         else "Consultar dados oficiais",
         type="primary",
     ):
-        with st.spinner("Consultando TCE-SP, RREO e RGF…"):
+        with st.spinner("Consultando dados oficiais…"):
             if "pack" in ss:
-                for poder in ("", "E", "L"):
-                    if not poder or per:
-                        f.consultar.clear(
-                            ibge,
-                            ano,
-                            per if poder else bim,
-                            poder,
-                            freq if poder else "B",
-                        )
+                f.consultar.clear(ibge, ano, bim, "", "B")
             with ThreadPoolExecutor(max_workers=1) as pool:
                 tarefa = pool.submit(
                     tcesp.consultar, MUNICIPIOS[nome]["slug"], ano, bim * 2
@@ -1323,7 +1389,7 @@ def main():
         conjuntos(p)
         fontes(p, ctx)
     else:
-        visualizar(p, area == "Impressão")
+        visualizar(p, impressao, k)
     st.markdown(
         '<div class="vs-rodape">VS Santana Contabilidade LTDA • Relatórios de consulta e acompanhamento</div>',
         unsafe_allow_html=True,

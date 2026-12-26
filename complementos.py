@@ -139,7 +139,13 @@ def importar(data, a, contexto):
         if sum(x.file_size for x in z.infolist()) > 12000000:
             raise ValueError()
     s = xl.load_workbook(io.BytesIO(data), keep_links=False)[f"Anexo {a}"]
-    if s["A1"].value != "VS Con • RREO • " + contexto:
+    base = "VS Con • RREO • " + contexto
+    aceitos = {base}
+    # Os arquivos anteriores incluíam a frequência do RGF mesmo nos anexos do RREO.
+    if contexto[-5:] in {f" / B{n}" for n in range(1, 7)}:
+        b = int(contexto[-1])
+        aceitos.update([f"{base} / Q{b // 2}", f"{base} / S{b // 3}"])
+    if s["A1"].value not in aceitos:
         raise ValueError()
     valores = {}
     for _, linhas, cols, _ in grupos(a):
