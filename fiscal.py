@@ -1,0 +1,317 @@
+import threading
+import time
+from decimal import ROUND_HALF_UP, Decimal
+
+import pandas as pd
+import requests
+import streamlit as st
+
+from complementos import quadros
+
+REL = {
+    "rec": "Execução orçamentária da receita",
+    "des": "Execução orçamentária da despesa",
+    "prec": "Projeção da receita",
+    "pdes": "Projeção da despesa",
+    "nom": "Resultado nominal",
+    "pri": "Resultado primário",
+    "orc": "Resultado da execução orçamentária",
+    "fin": "Resultado financeiro da execução",
+    "saude": "Aplicação em saúde",
+    "educ": "Aplicação em educação",
+    "fundeb": "Fundeb",
+    "eti": "Educação em tempo integral (ETI)",
+    "pessoal": "Despesa com pessoal",
+    "rcl": "Receita corrente líquida",
+    "rp": "Restos a pagar",
+    "pfin": "Projeção financeira",
+}
+MDF = "https://www.gov.br/tesouronacional/pt-br/contabilidade-e-custos/manuais/manual-de-demonstrativos-fiscais-mdf"
+API = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt/"
+
+
+@st.cache_resource
+def limite():
+    return threading.Lock(), [0.0]
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def consultar(ibge, ano, per, poder="", freq="B"):
+    tipo = "rgf" if poder else "rreo"
+    params = dict(
+        id_ente=ibge,
+        an_exercicio=ano,
+        nr_periodo=per,
+        co_tipo_demonstrativo=tipo.upper(),
+    )
+    if poder:
+        params.update(in_periodicidade=freq, co_poder=poder)
+    rows = []
+    for _ in range(50):
+        lock, clock = limite()
+        with lock:
+            time.sleep(max(0, clock[0] + 1.05 - time.monotonic()))
+            clock[0] = time.monotonic()
+        r = requests.get(API + tipo, params=params, timeout=(6, 32))
+        r.raise_for_status()
+        data = r.json()
+        part = data["items"]
+        if not part and data.get("hasMore"):
+            raise ValueError()
+        for x in part:
+            if (
+                str(x["cod_ibge"]) != str(ibge)
+                or int(x["exercicio"]) != ano
+                or int(x["periodo"]) != per
+                or x["periodicidade"] != freq
+                or (poder and x["co_poder"] != poder)
+            ):
+                raise ValueError()
+        rows.extend(part)
+        if not data.get("hasMore"):
+            break
+        params["offset"] = len(rows)
+    else:
+        raise ValueError()
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df["valor"] = pd.to_numeric(df.valor, errors="raise")
+        for c in ["anexo", "conta", "cod_conta", "coluna"]:
+            df[c] = df[c].fillna("").map(lambda v: " ".join(str(v).split()))
+    return df
+
+
+def anexo(df, n):
+    if df.empty:
+        return pd.DataFrame(columns=["conta", "cod_conta", "coluna", "valor"])
+    return df[df.anexo.str.contains(rf"(?i)anexo\s*0*{n}$")].copy()
+
+
+def cel(df, code, col):
+    r = (
+        df.loc[
+            df.cod_conta.eq(code) & df.coluna.str.fullmatch(col, case=False), "valor"
+        ]
+        .dropna()
+        .unique()
+    )
+    return float(r[0]) if len(r) == 1 else None
+
+
+def conta(a):
+    return [
+        cel(a, "TotalReceitas", r"Até o Bimestre( \(c\))?"),
+        cel(a, "TotalDespesas", r"DESPESAS EMPENHADAS ATÉ O BIMESTRE( \(f\))?"),
+        cel(a, "TotalDespesas", r"DESPESAS PAGAS ATÉ O BIMESTRE( \(j\))?"),
+    ]
+
+
+def liquidada(a):
+    return cel(a, "TotalDespesas", r"DESPESAS LIQUIDADAS ATÉ O BIMESTRE( \(h\))?")
+
+
+def calc(x, y):
+    if x is not None and y is not None:
+        return float(Decimal(str(x)) - Decimal(str(y)))
+
+
+def tabela(df):
+    if df.empty:
+        return pd.DataFrame()
+    keys = ["cod_conta", "conta"]
+    work = df.copy()
+    work["seq"] = work.groupby(keys + ["coluna"], sort=False).cumcount()
+    return (
+        work.pivot(index=keys + ["seq"], columns="coluna", values="valor")
+        .reindex(
+            index=pd.MultiIndex.from_frame(work[keys + ["seq"]].drop_duplicates()),
+            columns=df.coluna.unique(),
+        )
+        .reset_index()
+        .drop(columns=["cod_conta", "seq"])
+        .rename(columns={"conta": "Especificação"})
+    )
+
+
+def proj(x, b):
+    if pd.isna(x):
+        return None
+    return float(
+        (Decimal(str(x)) * 6 / b).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+    )
+
+
+def relatorio(p, k, poder="E"):
+    b = p["bimestre"]
+    d = p["df_rreo"]
+    a = anexo(d, 1)
+    rec, des, pag = conta(a)
+    blocos = []
+    ref = "RREO • Anexo 1 • Balanço orçamentário"
+    nota = "Valores declarados no Siconfi. Somente linhas disponíveis. Traço indica ausência de informação."
+
+    def add(title, df):
+        if not df.empty and df.iloc[:, 1:].notna().any().any():
+            blocos.append((title, df))
+
+    def painel(title, rows):
+        add(title, pd.DataFrame(rows, columns=["Especificação", "Até o bimestre (R$)"]))
+
+    if k in ("rec", "des", "prec", "pdes"):
+        receita = k.endswith("rec")
+        mask = a.coluna.str.contains(
+            r"^(?:PREVISÃO|No Bimestre|Até o Bimestre|%|SALDO \(a)", case=False
+        )
+        t = tabela(a[mask if receita else ~mask])
+        if not t.empty and k.startswith("p"):
+            ref = "Estudo gerencial • Base no RREO, Anexo 1"
+            nota = "Média mensal acumulada × 12. Base de despesa empenhada. Sem ajuste sazonal ou limitação à dotação. No 6º bimestre, valor realizado."
+            busca = (
+                ["PREVISÃO ATUALIZADA", "ATÉ O BIMESTRE"]
+                if receita
+                else ["DOTAÇÃO ATUALIZADA", "DESPESAS EMPENHADAS ATÉ"]
+            )
+            out = t[["Especificação"]].copy()
+            for termo, n in zip(busca, ["Orçamento atualizado", "Acumulado"]):
+                cols = [c for c in t if c.upper().startswith(termo)]
+                out[n] = t[cols[0]] if len(cols) == 1 else None
+            out["Média mensal"] = pd.to_numeric(out.Acumulado) / (2 * b)
+            out["Projeção anual"] = out.Acumulado.map(lambda v: proj(v, b))
+            out["Projeção menos orçamento"] = pd.to_numeric(
+                out["Projeção anual"]
+            ) - pd.to_numeric(out["Orçamento atualizado"])
+            add("Estimativa de encerramento", out.dropna(subset=["Acumulado"]))
+        else:
+            add("Receitas orçamentárias" if receita else "Despesas orçamentárias", t)
+    elif k in ("orc", "fin", "pfin"):
+        if k == "pfin":
+            ref = "Estudo gerencial • RREO, Anexo 1"
+            nota = "Projeção linear para 12 meses das receitas realizadas e pagamentos orçamentários do exercício."
+            rec, pag = proj(rec, b), proj(pag, b)
+        if k == "orc":
+            liq = liquidada(a)
+            nota = "Anexo 1 • A apuração considera a despesa liquidada até o 5º bimestre e a empenhada no encerramento. A comparação com empenhos é apresentada à parte."
+            painel(
+                "Apuração orçamentária",
+                [
+                    ("Receitas realizadas (V)", rec),
+                    ("Despesas empenhadas (XII)", des),
+                    ("Despesas liquidadas (XII)", liq),
+                    (
+                        "Resultado orçamentário (V − XII)",
+                        calc(rec, des if b == 6 else liq),
+                    ),
+                    ("Comparativo gerencial • receita menos empenhos", calc(rec, des)),
+                ],
+            )
+        else:
+            if k == "fin":
+                ref = "Indicador gerencial • RREO, Anexo 1"
+                nota = "Fluxo orçamentário do exercício. Exclui saldo inicial, restos a pagar e fluxos extraorçamentários. Não constitui superávit financeiro patrimonial."
+            painel(
+                "Fluxo orçamentário" if k == "fin" else "Estimativa anual",
+                [
+                    ("Receita realizada" if k == "fin" else "Receita projetada", rec),
+                    ("Despesa paga" if k == "fin" else "Pagamento projetado", pag),
+                    ("Resultado da execução", calc(rec, pag)),
+                ],
+            )
+            if k == "pfin" and blocos:
+                blocos[0][1].columns = ["Especificação", "Projeção anual (R$)"]
+            if k == "fin" and p.get("caixa") and rec is not None and pag is not None:
+                s, ent, sai = p["caixa"]
+                painel(
+                    "Conciliação complementar • valores informados",
+                    [
+                        ("Saldo inicial", s),
+                        ("Outros ingressos", ent),
+                        ("Outros pagamentos, inclusive RP", sai),
+                        ("Saldo final estimado", s + rec - pag + ent - sai),
+                    ],
+                )
+    elif k in ("pri", "nom"):
+        ref = "RREO • Anexo 6 • Resultados primário e nominal"
+        f = anexo(d, 6)
+        col = f.coluna.str.upper()
+        prim = k == "pri"
+        sel = f.cod_conta.str.contains(
+            "ResultadoPrimario" if prim else "ResultadoNominal", case=False
+        )
+        add("Resultados e meta fiscal da LDO", tabela(f[sel]))
+        if blocos:
+            if prim:
+                add(
+                    "Acima da linha • receitas primárias",
+                    tabela(
+                        f[
+                            col.str.startswith(
+                                ("PREVISÃO ATUALIZADA", "RECEITAS REALIZADAS")
+                            )
+                        ]
+                    ),
+                )
+                add(
+                    "Acima da linha • despesas e restos a pagar",
+                    tabela(
+                        f[
+                            col.str.startswith(
+                                ("DOTAÇÃO", "DESPESAS", "RESTOS", "LIQUIDADOS", "PAGOS")
+                            )
+                        ]
+                    ),
+                )
+            else:
+                add(
+                    "Acima da linha • resultado primário e juros",
+                    tabela(
+                        f[
+                            col.eq("VALOR INCORRIDO")
+                            | f.cod_conta.eq("ResultadoPrimarioSemRPPSAcimaDaLinha")
+                        ]
+                    ),
+                )
+            add(
+                "Abaixo da linha • dívida consolidada líquida",
+                tabela(f[col.str.startswith(("EM 31", "ATÉ O BIMESTRE"))]),
+            )
+            add(
+                "Ajustes metodológicos",
+                tabela(f[col.eq("VALOR") & ~f.cod_conta.str.contains("Resultado")]),
+            )
+    elif k in ("educ", "saude", "fundeb", "eti"):
+        n = 12 if k == "saude" else 8
+        ref = f"RREO • Anexo {n} • " + ("ASPS" if n == 12 else "MDE")
+        v = p.get("anexos", {}).get(n, {})
+        if v:
+            blocos = quadros(k, v, b)
+            nota = "Complemento informado pelo usuário conforme o MDF 15. Somente linhas preenchidas."
+            if k == "eti":
+                nota += " Linha 15.2 • 4% da linha 6. Na ausência do indicador, usa a linha 12.2 liquidada (empenhada no encerramento), menos RPNP sem caixa."
+        if not blocos:
+            f = anexo(d, 14)
+            termo = {
+                "educ": "manutenção e desenvolvimento do ensino",
+                "saude": "serviços públicos de saúde",
+                "fundeb": "fundeb",
+                "eti": r"\bETI\b|tempo integral",
+            }[k]
+            add(
+                "Indicadores divulgados • Anexo 14",
+                tabela(f[f.conta.str.contains(termo, case=False)]),
+            )
+            ref = "RREO • Anexo 14 • Demonstrativo simplificado"
+            nota = f"Síntese publicada. Para o detalhamento do Anexo {n}, importe os dados em Fontes e importação."
+    elif k == "pessoal":
+        ref = "RGF • Anexo 1 • " + ("Executivo" if poder == "E" else "Legislativo")
+        f = anexo(p["df_rgf_" + poder.lower()], 1)
+        legal = f.coluna.str.contains("^Valor$|% sobre", case=False)
+        add("Apuração do cumprimento do limite legal", tabela(f[legal]))
+        add("Despesas executadas • últimos 12 meses", tabela(f[~legal]))
+    else:
+        n = 3 if k == "rcl" else 7
+        ref = f"RREO • Anexo {n}"
+        dados = anexo(d, n)
+        if k == "rp":
+            dados["cod_conta"] = "RP"
+        add(REL[k], tabela(dados))
+    return ref, nota, blocos
