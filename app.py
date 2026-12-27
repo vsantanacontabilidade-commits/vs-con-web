@@ -449,7 +449,7 @@ def gerar_excel_bytes(pack: dict) -> bytes:
 st.markdown(
     """
     <style>
-      #MainMenu, footer, [data-testid="stToolbar"] { visibility: hidden; height: 0; }
+      #MainMenu, footer, [data-testid="stToolbarActions"] { visibility: hidden; height: 0; }
       .stApp { background: #F1F5F9; }
       [data-testid="stSidebar"] { background: linear-gradient(180deg, #0B1F3A 0%, #102A4C 100%) !important; }
       [data-testid="stSidebar"] * { color: #E2E8F0 !important; }
@@ -464,12 +464,32 @@ st.markdown(
       }
       .vs-cabecalho h1 { margin: 0; font-size: 21px; color: #FFF; }
       .vs-cabecalho p { margin: 4px 0 0; font-size: 12.5px; color: #CBD5E1; }
-      .vs-tag-topo { background: rgba(255,255,255,0.14); padding: 6px 14px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
-      .stApp {color: #112c46;}
+      .stApp {color:#122e49;background:#f5f8fb}
+      [data-testid="stHeader"] {background:transparent; height:2.2rem}
+      .vs-marca {display:flex;gap:14px;align-items:center;margin-bottom:10px;font-size:23px;font-weight:700}
+      .vs-marca img {width:78px!important;background:white;padding:5px}
+      .vs-marca small {display:block;font-size:14px;font-weight:400}
+      .stMain h1 {font-size:1.85rem;letter-spacing:-.03em;padding:0 0 .25rem}
+      .stMain h4 {font-size:1.1rem;color:#123353}
+      .stMain [data-testid="stWidgetLabel"] p {font-size:15px;font-weight:600}
+      .stMain [data-testid="stCaptionContainer"] p, .stMain [data-testid="stCaptionContainer"] {font-size:15px;color:#415b71!important}
+      .st-key-filtros,.st-key-saida,.st-key-quadros [data-testid="stExpander"] {
+        background:white;border-radius:14px;box-shadow:0 2px 6px #102d4807}
+      .stMain [data-baseweb="select"] > div,.stMain [data-baseweb="input"] {
+        background:#f8fafc;border-color:#bdcdd9}
+      .stMain [data-baseweb="select"]:focus-within > div {outline:2px solid #097569}
+      .st-key-quadros summary p {font-size:17px;font-weight:650;color:#134569}
+      .st-key-quadros table {font-variant-numeric:tabular-nums}
+      .st-key-quadros table :is(td,th) {font-size:15px;padding:10px 12px}
+      .st-key-quadros th {background:#e6f0f5;color:#163d5a}
+      .st-key-quadros tr:nth-child(even) td {background:#f6f9fb}
+      .st-key-quadros [data-testid="stTable"] {overflow-x:auto}
+      @media(max-width:700px){.stMain .block-container{padding:3rem 1rem 2rem}
+        .stMain h1{font-size:1.55rem}.st-key-quadros table :is(td,th){padding:8px}}
       [data-testid="stMetric"] {background:white; border:1px solid #d2dee8; padding:16px; border-radius:12px; border-top:4px solid #097569;}
       [data-testid="stMetricValue"] {font-size:clamp(17px,1.65vw,28px);font-weight:700;color:#123353}
       [data-testid="stSidebar"] button {background:#1B4266;border:1px solid #6083a4;}
-      .block-container {padding-top: 2.5rem; max-width:1600px;}
+      .block-container {padding-top: 2rem; max-width:1360px;}
       .vs-cabecalho p {font-size:15px;}
       .vs-cabecalho h1 {font-size:26px;}
       [data-testid="stSidebar"] [role="radiogroup"] {gap: 5px;}
@@ -923,7 +943,7 @@ def filtrar_fonte(p, k, modo=None):
 
 
 def selecionar_relatorio(independente):
-    st.subheader("Relatórios")
+    st.subheader("Escolha dos quadros")
     opcoes = (
         {**{k: f.REL[k] for k in audesp.OPCOES}, "aud": "Resumo da execução mensal"}
         if independente
@@ -1358,9 +1378,13 @@ def main():
     ss.ticket = (*ss.ticket[:2], int(auth.time.time()))
     admin = user["perfil"] == "admin"
     with st.sidebar:
-        st.image(str(LOGO), width=142)
+        st.markdown(
+            '<div class="vs-marca">'
+            + LOGO_HTML
+            + "<div>VS Con<small>Gestão fiscal</small></div></div>",
+            unsafe_allow_html=True,
+        )
         st.text(user["nome"])
-        st.caption("Gestão de acessos e municípios" if admin else "Acesso municipal")
         area = st.radio(
             "Navegação",
             [
@@ -1374,12 +1398,6 @@ def main():
             coleta.interromper()
             auth.sair()
         st.markdown(f"[Manual da STN ↗]({f.MDF})")
-    st.markdown(
-        '<div class="vs-cabecalho">'
-        + LOGO_HTML
-        + '<div style="flex:1"><h1>VS Con</h1><p>Gestão fiscal municipal</p></div><div class="vs-tag-topo">VS Santana</div></div>',
-        unsafe_allow_html=True,
-    )
     if area == "Administração" and admin:
         st.subheader(area)
         auth.administrar(user, MUNICIPIOS)
@@ -1393,7 +1411,10 @@ def main():
         "Importar ou digitar dados",
         "Transparência SP",
     ]
-    origem = st.radio(
+    st.title("Relatórios", anchor=False)
+    filtros = st.container(border=True, key="filtros")
+    origem_col, formato_col = filtros.columns([1.45, 1])
+    origem = origem_col.radio(
         "Origem dos dados",
         origens,
         index=(
@@ -1404,18 +1425,20 @@ def main():
     ss.origem_ativa = origem
     metodo = None
     if origem == "Importar ou digitar dados":
-        metodo = st.selectbox(
+        metodo = formato_col.selectbox(
             "Como deseja informar os dados?",
             ["CSV, Excel, JSON ou ZIP", "XML AUDESP", "Digitar saldos"],
         )
     arquivos = metodo == "CSV, Excel, JSON ou ZIP"
     independente = metodo is not None and not arquivos
     if origem == "Transparência SP":
-        a = st.container()
+        a = filtros
     elif independente:
-        a, b, c = st.columns([2, 1, 1.5])
+        a, b, c = filtros.columns([2, 1, 1.5])
     else:
-        a, b = st.columns([2, 1])
+        a, b, orgao_col = filtros.columns([2, 1, 1.6])
+        if arquivos:
+            formato_col = filtros
     if admin:
         nome = a.selectbox("Município", list(MUNICIPIOS))
     else:
@@ -1515,14 +1538,14 @@ def main():
         if p["locais"]:
             visualizar(p, k)
         return
-    grupo = st.selectbox(
+    grupo = orgao_col.selectbox(
         "Abrangência • órgão público",
         ABRANGENCIAS,
         index=ABRANGENCIAS.index(ss.get("grupo_ativo", "Consolidado")),
         key="ambito_exec",
     )
     ss.grupo_ativo = grupo
-    modo = st.radio(
+    modo = formato_col.radio(
         "Formato do relatório",
         ["Gerencial", "Relatórios detalhados"],
         horizontal=True,
@@ -1531,7 +1554,10 @@ def main():
     curto = modo == "Gerencial"
     criterio = None
     if curto:
-        criterio = st.selectbox(
+        fonte_col, periodo_col, buscar_col = filtros.columns(
+            [2, 1, 1.6], vertical_alignment="bottom"
+        )
+        criterio = fonte_col.selectbox(
             "Fonte de recurso",
             ["Todas as fontes", *fr.CAMPOS],
             key="fonte_gerencial",
@@ -1540,7 +1566,9 @@ def main():
             ),
         )
         if grupo == "Consolidado" and criterio == "Todas as fontes" and not arquivos:
-            gerencial.tela(nome, ibge, ano, MUNICIPIOS[nome]["slug"])
+            gerencial.tela(
+                nome, ibge, ano, MUNICIPIOS[nome]["slug"], periodo_col, buscar_col
+            )
             return
         if criterio != "Todas as fontes":
             st.caption(
@@ -1571,7 +1599,7 @@ def main():
     execucao = execucao or projecao
     isolado = False
     if execucao:
-        c, d = st.columns(2)
+        c, d = (periodo_col, buscar_col) if curto else st.columns(2)
         inicio = c.number_input(
             "Mês inicial", 1, 12, value=ss.get("de_mes", 1), step=1, key="de_exec"
         )

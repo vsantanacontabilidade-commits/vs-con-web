@@ -834,7 +834,9 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         for titulo, pagina in opcoes.items()
         for quadro in pagina
     }
-    selecao = st.selectbox(
+    saida = st.container(border=True, key="saida")
+    escolha, acoes = saida.columns([1, 1], vertical_alignment="bottom")
+    selecao = escolha.selectbox(
         "PDF e impressão",
         ["Relatório completo", *opcoes, *quadros_avulsos],
         key="saida_" + str((ibge, ano, b, titulos)),
@@ -849,26 +851,25 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
     dados = pdf(
         nome, ano, b, list(exportar.values()), recorte=recorte, secoes=list(exportar)
     )
-    previa.exibir(
-        dados,
-        f"VS_Gerencial_{ibge}_{ano}_{(recorte or {}).get('fim',2*b):02d}.pdf",
-        "Consulta",
-    )
-    for pagina in exportar.values():
-        for titulo, cols, rows, nota in pagina:
-            st.markdown("#### " + titulo)
-            st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
-            st.write(nota)
+    with acoes:
+        previa.exibir(
+            dados,
+            f"VS_Gerencial_{ibge}_{ano}_{(recorte or {}).get('fim',2*b):02d}.pdf",
+            "Consulta",
+        )
+    with st.container(key="quadros"):
+        for i, (secao, pagina) in enumerate(exportar.items()):
+            with st.expander(secao, expanded=i == 0):
+                for titulo, cols, rows, nota in pagina:
+                    st.markdown("#### " + titulo)
+                    st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
+                    st.write(nota)
 
 
-def tela(nome, ibge, ano, slug):
-    st.subheader("Análise gerencial do município")
-    st.caption(
-        "Orçamento municipal consolidado, pessoal por Poder e restos a pagar do Executivo. Valores em reais."
-    )
+def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     hoje = date.today()
     padrao = 6 if ano < hoje.year else max(1, (hoje.month - 1) // 2)
-    b = st.selectbox(
+    b = periodo_col.selectbox(
         "Acumulado até",
         list(range(1, 7)),
         index=padrao - 1,
@@ -890,10 +891,12 @@ def tela(nome, ibge, ano, slug):
         for item in ("pack", "arquivo_atual", "pdf_atual", "resumo_chave"):
             ss.pop(item, None)
         ss.ctx = ctx
-    documentos = controles.entrada(nome, ano, 2 * b)
+    extras = st.container(horizontal=True)
+    with extras:
+        documentos = controles.entrada(nome, ano, 2 * b)
     if documentos is None:
         return
-    with st.popover("Apurar com balancetes"):
+    with extras.popover("Apurar com balancetes"):
         st.write(
             "Envie o balancete da receita por fonte 01 e o AGRREO municipal em PDF no leiaute compatível, ou o modelo preenchido em CSV ou Excel."
         )
@@ -938,7 +941,7 @@ def tela(nome, ibge, ano, slug):
         )
     cenario = None
     if b < 6:
-        with st.popover("Projeção até 31/12"):
+        with extras.popover("Projeção até 31/12"):
             if st.toggle("Usar histórico corrigido", key=f"op_{chave}"):
                 st.caption(
                     f"Use apenas os movimentos de {2 * b + 1:02d} a 12/{ano - 1}. A taxa é uma hipótese ajustável, sem correção automática do realizado."
@@ -974,8 +977,9 @@ def tela(nome, ibge, ano, slug):
                     ],
                 )
     ativo = ss.get("resumo_chave") == chave and "pack" in ss
-    if st.button(
+    if buscar_col.button(
         "Atualizar consulta" if ativo else "Consultar dados oficiais",
+        width="stretch",
         type="primary",
         disabled="busca_portal" in ss,
     ):
@@ -1027,7 +1031,14 @@ def tela(nome, ibge, ano, slug):
             "Consulta em andamento. O relatório será atualizado automaticamente com os meses recebidos."
         )
     if not ativo:
+        st.caption(
+            "Consulte os dados oficiais para ver os resultados, os limites fiscais e as projeções. Os complementos acima são opcionais."
+        )
         return
+    st.subheader(f"{nome} · até {2*b:02d}/{ano}", anchor=False)
+    st.caption(
+        "Valores em reais. Orçamento consolidado, pessoal por Poder e restos a pagar do Executivo."
+    )
     ss.base_gerencial = (ibge, ano, b, saldos)
     d, g, ref, leg = ss.retorno_fiscal
     if d.empty:
