@@ -20,6 +20,7 @@ import coleta
 import dados_abertos as abertos
 import fiscal as f
 import gerencial
+import analises as an
 import fontes_recurso as fr
 import historico
 import lote
@@ -467,7 +468,7 @@ st.markdown(
       .stApp {color:#122e49;background:#f5f8fb}
       [data-testid="stHeader"] {background:transparent; height:2.2rem}
       .vs-marca {display:flex;gap:14px;align-items:center;margin-bottom:10px;font-size:23px;font-weight:700}
-      .vs-marca img {width:78px!important;background:white;padding:5px}
+      .vs-marca img {width:78px!important;background:#084779;padding:5px}
       .vs-marca small {display:block;font-size:14px;font-weight:400}
       .stMain h1 {font-size:1.85rem;letter-spacing:-.03em;padding:0 0 .25rem}
       .stMain h4 {font-size:1.1rem;color:#123353}
@@ -997,6 +998,8 @@ def resumo_orgao(p):
                 if perfil == "Câmara"
                 else f"Referência municipal até {2*b:02d}/{p['ano']}"
             ) + "."
+    if perfil != "Câmara" and p["inicio"] == 1:
+        p["taxa_cenario"], p["meta_periodo"] = an.parametros(p)
     paginas = gerencial.analise_recorte(p, municipal, ref)
     if not paginas:
         st.info(
@@ -1013,6 +1016,18 @@ def resumo_orgao(p):
             pagina.append(gerencial.controles.suplementacao(v))
         paginas.append(pagina)
         titulos.append("Controles anuais • todas as fontes")
+    complementos = []
+    for k in ("rec", "des"):
+        grupo, categoria = an.por_grupo(p, k, gerencial.classificar)
+        if grupo:
+            complementos.extend([grupo, categoria])
+    if perfil != "Câmara" and p["inicio"] == 1:
+        complementos.append(an.emendas(p))
+    if perfil in ("Prefeitura", "Consolidado"):
+        complementos.append(an.creditos(v))
+    if complementos:
+        paginas.append(complementos)
+        titulos.append("Fontes e classificações")
     gerencial.emitir(p["mun_nome"], p["ibge"], p["ano"], b, paginas, titulos, p)
 
 

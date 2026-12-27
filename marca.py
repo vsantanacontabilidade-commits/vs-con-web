@@ -4,7 +4,7 @@ from pathlib import Path
 
 from openpyxl.drawing.image import Image
 
-LOGO = Path(__file__).with_name("logo-vs.png")
+LOGO = Path(__file__).with_name("vs-branco.png")
 
 
 def marcar_planilha(aba, celula):

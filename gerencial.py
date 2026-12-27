@@ -21,6 +21,7 @@ import controles
 import dados_abertos
 import coleta
 import tcesp
+import analises as an
 
 
 def fmt(x):
@@ -46,7 +47,9 @@ def subtracao(a, b):
     return f"{fmt(a)} - {parcela}"
 
 
-def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
+def quadros(
+    d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None, taxa_projecao=None
+):
     saldos = saldos or {}
     if leg is None:
         leg = pd.DataFrame()
@@ -130,11 +133,32 @@ def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
         pendente is not None and pendente < 0
     ):
         nota += " Confira a ordem dos estágios da despesa."
+    despesas = []
+    for label, code in [
+        ("Correntes", "DespesasCorrentes"),
+        ("De capital", "DespesasDeCapital"),
+    ]:
+        despesas.append(
+            [
+                label,
+                *[
+                    fmt(ler(code, col))
+                    for col in (
+                        "DOTAÇÃO INICIAL",
+                        "DOTAÇÃO ATUALIZADA",
+                        "DESPESAS EMPENHADAS ATÉ",
+                        "DESPESAS LIQUIDADAS ATÉ",
+                        "DESPESAS PAGAS ATÉ",
+                    )
+                ],
+            ]
+        )
+    despesas.append(["Total declarado", *map(fmt, [fix, dot, emp, liq, pago])])
     q2 = (
         "Despesas do município",
-        ["Fixada", "Atualizada", "Empenhada", "Liquidada", "Paga"],
-        [list(map(fmt, [fix, dot, emp, liq, pago]))],
-        nota,
+        ["Categoria", "Fixada", "Atualizada", "Empenhada", "Liquidada", "Paga"],
+        despesas,
+        nota + " Total do Anexo 1 ou dos saldos informados.",
     )
     rp = []
     for tipo in ["Processados", "NaoProcessados"]:
@@ -230,7 +254,14 @@ def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
         q4[2].append(["Receita corrente líquida", "—", fmt(rcl), "Últimos 12 meses"])
     fluxo = f.calc(rec, pago)
     if fluxo is not None:
-        q4[2].append(["Receita arrecadada - despesa paga", subtracao(rec, pago), fmt(fluxo), "Fluxo do exercício"])
+        q4[2].append(
+            [
+                "Receita arrecadada - despesa paga",
+                subtracao(rec, pago),
+                fmt(fluxo),
+                "Fluxo do exercício",
+            ]
+        )
     caixa = conf.diferenca(
         conf.soma(
             saldos.get("Saldo financeiro inicial"),
@@ -241,7 +272,9 @@ def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
         saldos.get("Saídas adicionais inclusive RP"),
     )
     if caixa is not None:
-        q4[2].append(["Saldo financeiro final", "—", fmt(caixa), "Com fluxos adicionais"])
+        q4[2].append(
+            ["Saldo financeiro final", "—", fmt(caixa), "Com fluxos adicionais"]
+        )
     limites = []
     divergencias = []
     if ano is None and "exercicio" in d and not d.empty:
@@ -449,6 +482,8 @@ def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
         ),
     )
     pr, pe = f.proj(rec, b), f.proj(emp, b)
+    if taxa_projecao is not None:
+        pr = an.anual(rec, 2 * b, taxa_projecao)
     if cenario is not None and b < 6:
         taxa, ar, ae, pg = cenario
         pr = ap.projetar(rec, ar, taxa, b * 2)
@@ -487,6 +522,8 @@ def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
         nota = (
             f"Meses restantes de {ano - 1} corrigidos por {pct(taxa)}. Estimativa de "
         )
+    if taxa_projecao is not None and cenario is None and b < 6:
+        nota = f"Receita futura corrigida em {pct(taxa_projecao)}. Empenhos pela média mensal. Estimativa de "
     nota += (
         posicao(resultado, "superávit", "déficit").lower()
         + " de R$ "
@@ -545,6 +582,13 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         else f'{recorte["inicio"]:02d} a {mes:02d}/{ano}'
     )
 
+    if recorte:
+        periodo += (
+            " • "
+            + (recorte.get("orgao") or "Consolidado")
+            + " • "
+            + " ".join(recorte.get("filtro_fonte") or ("Todas as fontes",))
+        )
     out = BytesIO()
     w, h = landscape(A4)
     doc = Canvas(out, pagesize=(w, h), invariant=True)
@@ -560,14 +604,41 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         doc.setFillColor(HexColor(cor))
         (doc.drawRightString if direita else doc.drawString)(x, y, s)
 
-    for i, quadros_pagina in enumerate(paginas):
+    folhas = []
+    for idx, pag in enumerate(paginas):
+        secao = (
+            (secoes or titulos)[idx]
+            if idx < len(secoes or titulos)
+            else "Análises complementares"
+        )
+        atual = []
+        livre = h - 124
+        for nomeq, cols, rows, nota in pag:
+            for n in range(0, max(1, len(rows)), 17):
+                bloco = rows[n : n + 17]
+                custo = (
+                    34
+                    + 15 * (1 + len(bloco))
+                    + 12 * len(simpleSplit(nota, "Helvetica", 10, w - 64))
+                )
+                if atual and custo > livre:
+                    folhas.append((secao, atual))
+                    atual = []
+                    livre = h - 124
+                atual.append(
+                    (nomeq + (" • continuação" if n else ""), cols, bloco, nota)
+                )
+                livre -= custo
+        if atual:
+            folhas.append((secao, atual))
+    for i, (secao, quadros_pagina) in enumerate(folhas):
         doc.setFillColor(HexColor(azul))
         doc.rect(0, h - 70, w, 70, fill=1, stroke=0)
         doc.drawImage(str(LOGO), 31, h - 53, 65, 37, mask="auto")
         texto(
             112,
             h - 31,
-            (secoes or titulos)[i],
+            secao,
             19,
             "#ffffff",
             True,
@@ -578,9 +649,10 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             f"{nome}  /  SP     •     {periodo}     •     Valores em R$",
             11,
             "#d5e5f3",
+            largura=w - 212,
         )
         texto(w - 31, h - 31, "VS CON   /   GERENCIAL", 11, "#ffffff", True, True)
-        texto(w - 31, h - 51, f"{i + 1}  /  {len(paginas)}", 11, "#ffffff", False, True)
+        texto(w - 31, h - 51, f"{i + 1}  /  {len(folhas)}", 11, "#ffffff", False, True)
         y = h - 94
         linhas = sum(len(rows) + 1 for _, _, rows, _ in quadros_pagina)
         notas = sum(
@@ -594,10 +666,14 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             texto(31, y, titulo, 13, verde, True, largura=w - 62)
             y -= 7
             larguras = [1] * len(cols)
-            if titulo.startswith("Resultados acumulados"):
+            if titulo.startswith("Como os indicadores"):
+                larguras = [1, 4.8]
+            elif titulo.startswith("Memória dos percentuais"):
+                larguras = [1.7, 2.6, 0.8, 1, 1.35]
+            elif titulo.startswith("Resultados acumulados"):
                 larguras = [2.4, 2, 1.2, 1.4]
             elif titulo == "Saldos do recorte":
-                larguras = [2.35, 1.95, 1, .85, 1, .95]
+                larguras = [2.35, 1.95, 1, 0.85, 1, 0.95]
             elif cols[0] in ("Indicador", "Tipo", "Controle"):
                 larguras[0] = 1.6
                 larguras[-1] = 1.45
@@ -609,7 +685,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 doc.rect(31, y - altura, w - 62, altura, fill=1, stroke=0)
                 x = 31
                 for k, (s, t) in enumerate(zip(row, larguras)):
-                    right = k != 0 or cols[0] == "Fixada"
+                    right = (k != 0 or cols[0] == "Fixada") and cols[-1] != "Método"
                     texto(
                         x + t * passo - 8 if right else x + 8,
                         y - altura / 2 - 3.5,
@@ -794,7 +870,8 @@ def relatorio_municipal(p, d, g, ref, leg, saldos, cenario, documentos):
             ):
                 valores[chave] = v[nome]
                 usados.append(nome)
-    paginas = ordenar(quadros(d, g, b, ref, valores, p["ano"], leg, cenario))
+    taxa = p.get("taxa_cenario", 3.0)
+    paginas = ordenar(quadros(d, g, b, ref, valores, p["ano"], leg, cenario, taxa))
     if usados:
         q = paginas[0][0]
         paginas[0][0] = (
@@ -812,7 +889,7 @@ def relatorio_municipal(p, d, g, ref, leg, saldos, cenario, documentos):
     prevista = (
         ap.projetar(rec, cenario[1], cenario[0], 2 * b)
         if cenario and b < 6
-        else f.proj(rec, b)
+        else an.anual(rec, 2 * b, taxa)
     )
     paginas.append(
         [
@@ -825,6 +902,49 @@ def relatorio_municipal(p, d, g, ref, leg, saldos, cenario, documentos):
     paginas.append(
         trilha_tce(p, f.cel(f.anexo(d, 3), "RREO3ReceitaCorrenteLiquida", "TOTAL .*"))
     )
+    categorias = []
+    for label, cod in [
+        ("Correntes", "ReceitasCorrentes"),
+        ("De capital", "ReceitasDeCapital"),
+    ]:
+        valor = f.cel(a, cod, "Até o Bimestre.*")
+        categorias.append(
+            (
+                label,
+                valor if valor is not None else valores.get(label + " - Arrecadada"),
+            )
+        )
+    categorias.append(("Total", rec))
+    atualizada = f.cel(a, "TotalReceitas", "PREVISÃO ATUALIZADA.*")
+    if atualizada is None:
+        atualizada = valores.get("Total - Atualizada")
+    paginas.append(
+        [
+            an.receita_projetada(categorias, p["fim"], taxa, cenario),
+            an.diferencas(rec, atualizada, prevista, p["fim"], p.get("meta_periodo")),
+            an.memoria_fiscal(d, valores),
+            an.rcl(d, p["ano"], p["fim"]),
+        ]
+    )
+    paginas.append([an.aplicacoes(paginas[1][0], valores, p["ano"])])
+    fontes = []
+    for k in ("rec", "des"):
+        fonte, cat = an.por_grupo(p, k, classificar)
+        if fonte:
+            fontes.append(fonte)
+            if an.filtrar(p, k) is not None:
+                fontes.append(cat)
+        else:
+            fontes.append(
+                (
+                    ("Receitas" if k == "rec" else "Despesas") + " por fonte",
+                    ["Fonte", "Situação"],
+                    [["—", "Sem dados"]],
+                    "Importe a planilha de conferência com os códigos das fontes.",
+                )
+            )
+
+    paginas.append([q for q in fontes if q] + [an.creditos(documentos), an.emendas(p)])
     return paginas
 
 
@@ -838,19 +958,41 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         for quadro in pagina
     }
     saida = st.container(border=True, key="saida")
+    metodo = saida.toggle(
+        "Mostrar metodologia e incluir no PDF", value=False, key="metodo_relatorio"
+    )
     escolha, acoes = saida.columns([1, 1], vertical_alignment="bottom")
     selecao = escolha.selectbox(
         "PDF e impressão",
-        ["Relatório completo", *opcoes, *quadros_avulsos],
+        ["Relatório completo", "Relatório resumido", *opcoes, *quadros_avulsos],
         key="saida_" + str((ibge, ano, b, titulos)),
     )
-    if selecao in quadros_avulsos:
+    if selecao == "Relatório resumido":
+        exportar = {"Resumo gerencial": an.sintese(paginas)}
+    elif selecao in quadros_avulsos:
         titulo, quadro = quadros_avulsos[selecao]
         exportar = {titulo: [quadro]}
     else:
         exportar = (
             opcoes if selecao == "Relatório completo" else {selecao: opcoes[selecao]}
         )
+    if metodo:
+        metodologia = an.metodologia()
+        if recorte and recorte.get("orgao"):
+            perfil = tcesp.categoria(recorte["orgao"])
+            if perfil != "Prefeitura":
+                temas = {"Despesa", "Créditos", "Restos a pagar"}
+                temas.update(
+                    {"Pessoal"}
+                    if perfil == "Câmara"
+                    else {"Receita", "Projeção", "Orçamento", "Emendas"}
+                )
+                metodologia = (
+                    *metodologia[:2],
+                    [r for r in metodologia[2] if r[0] in temas],
+                    metodologia[3],
+                )
+        exportar = {**exportar, "Metodologia": [metodologia]}
     dados = pdf(
         nome, ano, b, list(exportar.values()), recorte=recorte, secoes=list(exportar)
     )
@@ -862,7 +1004,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         )
     with st.container(key="quadros"):
         for i, (secao, pagina) in enumerate(exportar.items()):
-            with st.expander(secao, expanded=i == 0):
+            with st.expander(secao, expanded=i == 0 or secao == "Metodologia"):
                 for titulo, cols, rows, nota in pagina:
                     st.markdown("#### " + titulo)
                     st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
@@ -1052,6 +1194,10 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         st.warning(
             "Sem movimentos do TCE-SP. Confira as declarações disponíveis ou importe os arquivos do município."
         )
+    import orcamento
+
+    orcamento.entrada(ss.pack)
+    ss.pack["taxa_cenario"], ss.pack["meta_periodo"] = an.parametros(ss.pack)
     paginas = relatorio_municipal(ss.pack, d, g, ref, leg, saldos, cenario, documentos)
     emitir(
         nome,
@@ -1064,6 +1210,9 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
             "Limites e execução",
             "TCE-SP e controles legais",
             "Movimentos do TCE-SP",
+            "Projeção e memória fiscal",
+            "Cálculo dos percentuais",
+            "Fontes, créditos e emendas",
         ],
     )
     st.caption(
@@ -1081,6 +1230,37 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         st.caption(
             "TCESP • SDG 04/2026 • confira a atualização das normas de educação integral até 01/07/2026. GP 15/2026 • confira o plano de trabalho, a finalidade e a rastreabilidade das emendas. Esses controles exigem documentos próprios."
         )
+
+
+def classificar(df):
+    import unicodedata
+
+    eventos = df.evento.map(
+        lambda x: unicodedata.normalize("NFKD", str(x))
+        .encode("ascii", "ignore")
+        .decode()
+        .lower()
+        .strip()
+    )
+    mapa = {
+        "empenho": "Empenhada",
+        "empenhado": "Empenhada",
+        "valor empenhado": "Empenhada",
+        "reforco": "Empenhada",
+        "anulacao": "Empenhada",
+        "anulacao de empenho": "Empenhada",
+        "liquidado": "Liquidada",
+        "valor liquidado": "Liquidada",
+        "liquidacao": "Liquidada",
+        "pago": "Paga",
+        "pagamento": "Paga",
+        "valor pago": "Paga",
+    }
+    etapas = eventos.map(mapa)
+    return df.assign(
+        etapa=etapas,
+        valor=df.centavos.mask(eventos.str.startswith("anulacao"), -df.centavos.abs()),
+    )
 
 
 def recortar(p):
@@ -1149,39 +1329,13 @@ def recortar(p):
             if k == "rec":
                 grupos = [("Receita arrecadada", df)]
             else:
-                eventos = df.evento.map(
-                    lambda x: unicodedata.normalize("NFKD", str(x))
-                    .encode("ascii", "ignore")
-                    .decode()
-                    .lower()
-                    .strip()
-                )
-                mapa = {
-                    "empenho": "Empenhada",
-                    "empenhado": "Empenhada",
-                    "valor empenhado": "Empenhada",
-                    "reforco": "Empenhada",
-                    "anulacao": "Empenhada",
-                    "anulacao de empenho": "Empenhada",
-                    "liquidado": "Liquidada",
-                    "valor liquidado": "Liquidada",
-                    "liquidacao": "Liquidada",
-                    "pago": "Paga",
-                    "pagamento": "Paga",
-                    "valor pago": "Paga",
-                }
-                etapas = eventos.map(mapa)
-                if etapas.isna().any():
+                classificado = classificar(df)
+                if classificado.etapa.isna().any():
                     completo = False
                     notas.append(
                         "Há eventos sem classificação. Confira o detalhamento."
                     )
-                grupos = df.assign(
-                    etapa=etapas,
-                    valor=df.centavos.mask(
-                        eventos.str.startswith("anulacao"), -df.centavos.abs()
-                    ),
-                ).groupby("etapa")
+                grupos = classificado.groupby("etapa")
             for nome, sub in grupos:
                 col = "centavos" if k == "rec" else "valor"
                 valores[nome] = int(sub[col].sum()) / 100
@@ -1210,6 +1364,10 @@ def analise_recorte(p, municipal=None, referencia=None):
     nomes = ["Receita arrecadada", "Empenhada", "Liquidada", "Paga"]
     if not any(v.get(n) is not None for n in nomes):
         return []
+    if "Receita arrecadada" in proj:
+        proj["Receita arrecadada"] = an.anual(
+            v["Receita arrecadada"], p["fim"], p.get("taxa_cenario", 3.0)
+        )
     linhas = []
     for n in nomes:
         if perfil == "Câmara" and n == nomes[0] and n not in v:
@@ -1221,6 +1379,8 @@ def analise_recorte(p, municipal=None, referencia=None):
             }.get(n)
         )
         linhas.append([n, fmt(base), fmt(m.get(n)), fmt(v.get(n)), fmt(proj.get(n))])
+    if nomes[0] in proj and p["fim"] < 12:
+        nota += f" Correção sobre a receita dos meses restantes de {pct(p.get('taxa_cenario',3.0))}."
     if p["inicio"] != 1 or p["fim"] < 12 and not proj:
         nota += " Sem projeção anual. Confira se há dados desde janeiro."
     pagina = [
@@ -1273,7 +1433,14 @@ def analise_recorte(p, municipal=None, referencia=None):
     pagina.append(
         (
             "Saldos do recorte",
-            ["Comparativo", "Cálculo (R$)", "Acumulado", "Situação", "Até 31/12", "Situação anual"],
+            [
+                "Comparativo",
+                "Cálculo (R$)",
+                "Acumulado",
+                "Situação",
+                "Até 31/12",
+                "Situação anual",
+            ],
             saldos,
             obs,
         )
@@ -1295,6 +1462,21 @@ def analise_recorte(p, municipal=None, referencia=None):
                 ["Indicador", "Atualizado", "Até 31/12", "Diferença", "Leitura"],
                 comparacoes,
                 "Valores restritos à seleção acima.",
+            )
+        )
+    if perfil != "Câmara" and p["inicio"] == 1 and nomes[0] in proj:
+        pagina.append(
+            an.receita_projetada(
+                [("Total", v[nomes[0]])], p["fim"], p.get("taxa_cenario", 3.0)
+            )
+        )
+        pagina.append(
+            an.diferencas(
+                v[nomes[0]],
+                v.get("Previsão atualizada"),
+                proj[nomes[0]],
+                p["fim"],
+                p.get("meta_periodo"),
             )
         )
     paginas = [pagina]

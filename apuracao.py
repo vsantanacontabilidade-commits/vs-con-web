@@ -300,7 +300,7 @@ def calcular(v, ano):
     }
 
 
-def resultados(d):
+def componentes_resultados(d):
     from fiscal import anexo, cel
 
     a = anexo(d, 6)
@@ -311,7 +311,11 @@ def resultados(d):
     ]
     inicial = cel(a, "DividaConsolidadaLiquida", "Em 31/12/.*")
     final = cel(a, "DividaConsolidadaLiquida", "Até o Bimestre.*")
-    return [diferenca(receita, *pagos), diferenca(inicial, final)]
+    return [(receita, *pagos), (inicial, final)]
+
+
+def resultados(d):
+    return [diferenca(*valores) for valores in componentes_resultados(d)]
 
 
 def limites_divida(rgf):

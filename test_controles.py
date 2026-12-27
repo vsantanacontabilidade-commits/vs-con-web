@@ -95,7 +95,7 @@ class Testes(unittest.TestCase):
             q = gerencial.relatorio_municipal(
                 p, pd.DataFrame(), pd.DataFrame(), None, pd.DataFrame(), {}, None, {}
             )
-            self.assertEqual(q[0][2][2][-1][1], "240,00" if completo else "—")
+            self.assertEqual(q[0][2][2][-1][1], "270,00" if completo else "—")
             self.assertEqual(len(q[3][0][2]), 2)
             self.assertIn(
                 b"%PDF", gerencial.pdf("Cidade", 2026, 1, q, secoes=list("ABCD"))
