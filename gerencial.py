@@ -22,6 +22,7 @@ import dados_abertos
 import coleta
 import tcesp
 import analises as an
+import base_fiscal as db
 
 
 def fmt(x):
@@ -735,7 +736,8 @@ def consultar(ibge, ano, b, atualizar=False):
         try:
             if atualizar:
                 f.consultar.clear(*args)
-            return f.consultar(*args)
+                return f.consultar(*args)
+            return f.consultar_oficial(*args)
         except (requests.RequestException, ValueError, KeyError, TypeError):
             return pd.DataFrame()
 
@@ -872,6 +874,15 @@ def relatorio_municipal(p, d, g, ref, leg, saldos, cenario, documentos):
                 usados.append(nome)
     taxa = p.get("taxa_cenario", 3.0)
     paginas = ordenar(quadros(d, g, b, ref, valores, p["ano"], leg, cenario, taxa))
+    aviso = db.aviso(d, g, leg, p.get("rcl_tce"))
+    if any(
+        str(v).startswith("Consulta anterior")
+        for v in p["tcesp"].get("status", {}).values()
+    ):
+        aviso += " Há competências recuperadas do histórico do TCE-SP."
+    if aviso:
+        q = paginas[0][0]
+        paginas[0][0] = (*q[:3], q[3] + " " + aviso)
     if usados:
         q = paginas[0][0]
         paginas[0][0] = (
@@ -1154,7 +1165,13 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
             if ss.pack.get("rcl_origem") != "Arquivo enviado pelo usuário":
                 ss.pack.pop("rcl_tce", None)
                 try:
-                    ss.pack["rcl_tce"] = dados_abertos.consultar_rcl(nome, ano, 2 * b)
+                    ss.pack["rcl_tce"] = db.rcl(
+                        ibge,
+                        ano,
+                        2 * b,
+                        lambda: dados_abertos.consultar_rcl(nome, ano, 2 * b),
+                        ativo,
+                    )
                     ss.pack["rcl_origem"] = "TCE-SP • Base aberta"
                 except (
                     requests.RequestException,
@@ -1186,6 +1203,8 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     )
     ss.base_gerencial = (ibge, ano, b, saldos)
     d, g, ref, leg = ss.retorno_fiscal
+    visao = coleta.com_historico(ss.pack)
+    db.exibir_origem(visao, d, g, leg, ss.pack.get("rcl_tce"))
     if d.empty:
         st.warning(
             "RREO indisponível. Apenas séries completas do TCE-SP e saldos conferidos podem preencher a execução."
@@ -1198,7 +1217,9 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
 
     orcamento.entrada(ss.pack)
     ss.pack["taxa_cenario"], ss.pack["meta_periodo"] = an.parametros(ss.pack)
-    paginas = relatorio_municipal(ss.pack, d, g, ref, leg, saldos, cenario, documentos)
+    visao = coleta.com_historico(ss.pack)
+    evolucao(visao)
+    paginas = relatorio_municipal(visao, d, g, ref, leg, saldos, cenario, documentos)
     emitir(
         nome,
         ibge,
@@ -1516,3 +1537,61 @@ def analise_recorte(p, municipal=None, referencia=None):
                     ]
                 )
     return paginas
+
+
+def serie_mensal(p):
+    linhas = []
+    for mes in tcesp.intervalo(p):
+        dados, _, _, _ = recortar({**p, "inicio": mes, "fim": mes, "quadros": {}})
+        linhas.append(
+            {
+                "Mês": f"{mes:02d}/{p['ano']}",
+                **{
+                    k: dados.get(k)
+                    for k in ("Receita arrecadada", "Empenhada", "Liquidada", "Paga")
+                },
+            }
+        )
+    return pd.DataFrame(linhas)
+
+
+def evolucao(p):
+    if not p.get("tcesp", {}).get("partes"):
+        return
+    with st.expander(
+        "Evolução mensal • receitas e despesas", on_change="rerun", key="grafico_fiscal"
+    ) as secao:
+        if not secao.open:
+            return
+        serie = serie_mensal(p)
+        disponiveis = [c for c in serie.columns[1:] if serie[c].notna().any()]
+        if not disponiveis:
+            st.info("Sem movimentos mensais para os filtros escolhidos.")
+            return
+        etapas = [n for n in disponiveis if n != "Receita arrecadada"]
+        colunas = ["Receita arrecadada"] if "Receita arrecadada" in disponiveis else []
+        if etapas:
+            colunas.append(
+                st.selectbox(
+                    "Etapa da despesa",
+                    etapas,
+                    index=etapas.index("Liquidada") if "Liquidada" in etapas else 0,
+                )
+            )
+        if st.toggle("Acumular no período", key="acumular_grafico"):
+            for col in colunas:
+                serie[col] = serie[col].cumsum(skipna=False)
+            st.caption(
+                "O acumulado é interrompido no primeiro mês sem valor identificado em cada série."
+            )
+        st.bar_chart(
+            serie,
+            x="Mês",
+            y=colunas,
+            stack=False,
+            color=["#164A79", "#05756A"][: len(colunas)],
+            y_label="Valores em R$",
+        )
+        st.caption(
+            "Movimentos do TCE-SP ou arquivos mensais da seleção. Ausências ficam em branco. O gráfico não usa saldos anuais da planilha."
+        )

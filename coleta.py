@@ -8,6 +8,7 @@ from queue import SimpleQueue
 import streamlit as st
 
 import historico
+import base_fiscal as db
 import tcesp
 
 _pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="portal")
@@ -20,6 +21,9 @@ def copia(base):
 class Busca:
     def __init__(self, slug, p, reserva=None):
         self.reserva = reserva or {}
+        self.inicio = int(time.time())
+        self.gravar = db.CIDADES.get(p["ibge"]) == (p["mun_nome"], slug)
+        self.sem_gravacao = False
         self.slug = slug
         self.chave = (p["ibge"], p["ano"], p["fim"])
         self.cancelar = threading.Event()
@@ -34,6 +38,14 @@ class Busca:
         self.iniciar(p)
 
     def receber(self, ano, chave, df, msg):
+        if (
+            self.gravar
+            and df is not None
+            and not df.empty
+            and not self.cancelar.is_set()
+        ):
+            if not db.salvar(self.chave[0], ano, chave[0], chave[1], df, self.inicio):
+                self.sem_gravacao = True
         self.fila.put((ano, chave, df, msg))
 
     def iniciar(self, p):
@@ -124,8 +136,12 @@ class Busca:
                         anterior = self.reserva.get(nome, {}).get(chave)
                         if anterior is not None:
                             base["partes"][chave] = anterior
+                            quando = anterior.attrs.get("oficial_em")
                             msg = (
-                                "Consulta anterior • atualização indisponível • " + msg
+                                "Consulta anterior"
+                                + (" de " + db.data(quando) if quando else "")
+                                + " • atualização indisponível • "
+                                + msg
                             )
                         base["status"][chave] = msg
             self.proxima = time.monotonic() + (
@@ -152,6 +168,18 @@ def interromper():
 def iniciar(slug, p, antigo):
     interromper()
     reserva = {}
+    if antigo and any(antigo.get(k) != p.get(k) for k in ("ibge", "ano", "fim")):
+        antigo = {}
+    armazenados = {"tcesp": {}, "anterior": {}}
+    if db.CIDADES.get(p["ibge"]) == (p["mun_nome"], slug):
+        try:
+            db.agendar(p["ibge"])
+            for ano, chave, df in db.janela(p["ibge"], p["ano"], p["fim"]):
+                armazenados["tcesp" if ano == p["ano"] else "anterior"][chave] = df
+        except Exception:
+            st.warning(
+                "Histórico fiscal indisponível. A consulta continuará pelos portais."
+            )
     completos = (
         sum(len(antigo.get(n, {}).get("partes", {})) for n in ("tcesp", "anterior"))
         == 24
@@ -174,13 +202,24 @@ def iniciar(slug, p, antigo):
                 or b["status"].get(k, "").startswith("Importado")
             }
             b["status"] = {k: v for k, v in b["status"].items() if k in b["partes"]}
+        for chave, df in armazenados[nome].items():
+            if chave in b["partes"]:
+                continue
+            if db.recente(df) and not completos and chave not in reserva.get(nome, {}):
+                b["partes"][chave] = df
+                b["status"][chave] = "Histórico oficial • " + db.data(
+                    df.attrs["oficial_em"]
+                )
+            else:
+                reserva.setdefault(nome, {}).setdefault(chave, df)
         for m in range(1 if nome == "tcesp" else p["fim"] + 1, fim + 1):
             for tipo in tcesp.TIPOS:
                 if (m, tipo) not in b["partes"]:
                     b["status"][m, tipo] = "Aguardando consulta"
         p[nome] = tcesp.montar(b["partes"], b["status"], fim)
     p["falhas_csv"] = []
-    st.session_state.busca_portal = Busca(slug, p, reserva)
+    if sum(len(p[n]["partes"]) for n in ("tcesp", "anterior")) < 24:
+        st.session_state["busca_portal"] = Busca(slug, p, reserva)
 
 
 @st.fragment(run_every=4)
@@ -192,6 +231,8 @@ def acompanhar():
         return
     atualizar = tarefa.aplicar(p)
     if tarefa.final:
+        if tarefa.sem_gravacao:
+            p["sem_gravacao"] = True
         if tarefa.falha:
             p["avisos"].append(
                 "Falha na leitura do portal. Os registros disponíveis foram preservados."
@@ -211,3 +252,28 @@ def acompanhar():
         min(1.0, recebidos / 24),
         text=f"TCE-SP • {recebidos} de 24 retornos mensais • {situacao}",
     )
+
+
+def com_historico(p):
+    """Mostra a reserva sem incluí-la nas partes que o coletor já recebeu."""
+    tarefa = st.session_state.get("busca_portal")
+    if not tarefa or tarefa.chave != (p.get("ibge"), p.get("ano"), p.get("fim")):
+        return p
+    saida = dict(p)
+    for nome, fim in (("tcesp", p["fim"]), ("anterior", 12)):
+        b = copia(p.get(nome, {}))
+        incluir = False
+        for chave, df in tarefa.reserva.get(nome, {}).items():
+            if chave in b["partes"]:
+                continue
+            b["partes"][chave] = df
+            data = df.attrs.get("oficial_em")
+            b["status"][chave] = (
+                "Consulta anterior"
+                + (" de " + db.data(data) if data else "")
+                + " • em atualização"
+            )
+            incluir = True
+        if incluir:
+            saida[nome] = tcesp.montar(b["partes"], b["status"], fim)
+    return saida

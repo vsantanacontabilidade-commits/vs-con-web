@@ -7,6 +7,7 @@ import requests
 import streamlit as st
 
 import conferencia as conf
+import base_fiscal as db
 from complementos import quadros
 
 REL = {
@@ -43,6 +44,18 @@ def limite():
 
 @st.cache_data(ttl=900, show_spinner=False)
 def consultar(ibge, ano, per, poder="", freq="B"):
+    # O cache de curta duração é invalidado pelo comando Atualizar consulta.
+    return consultar_oficial(ibge, ano, per, poder, freq, True)
+
+
+def consultar_oficial(ibge, ano, per, poder="", freq="B", forcar=False):
+    tipo = ("rgf_" + freq + poder) if poder else "rreo"
+    return db.consulta(
+        str(ibge), ano, per, tipo, lambda: _obter(ibge, ano, per, poder, freq), forcar
+    )
+
+
+def _obter(ibge, ano, per, poder="", freq="B"):
     tipo = "rgf" if poder else "rreo"
     params = dict(
         id_ente=ibge,

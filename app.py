@@ -19,6 +19,9 @@ import cenarios
 import coleta
 import dados_abertos as abertos
 import fiscal as f
+from municipios import MUNICIPIOS
+import atualizacao
+import base_fiscal as db
 import gerencial
 import analises as an
 import fontes_recurso as fr
@@ -51,21 +54,6 @@ LOGO_HTML = (
 SICONFI_BASE = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt"
 
 HEADERS = {"User-Agent": "Mozilla/5.0 VS-Con-Web/8.0"}
-
-MUNICIPIOS = {
-    "Araçoiaba da Serra": {
-        "ibge": "3502903",
-        "slug": "aracoiaba-da-serra",
-        "audesp": "6157",
-    },
-    "Capela do Alto": {"ibge": "3510302", "slug": "capela-do-alto", "audesp": "6307"},
-    "Sorocaba": {"ibge": "3552205", "slug": "sorocaba", "audesp": "7145"},
-    "Votorantim": {"ibge": "3557006", "slug": "votorantim", "audesp": "7243"},
-    "Iperó": {"ibge": "3521002", "slug": "ipero", "audesp": "6521"},
-    "Boituva": {"ibge": "3507001", "slug": "boituva", "audesp": "6239"},
-    "Tatuí": {"ibge": "3554003", "slug": "tatui", "audesp": "7181"},
-    "Itapetininga": {"ibge": "3522307", "slug": "itapetininga", "audesp": "6547"},
-}
 
 BIMESTRES_LABEL = {
     1: "1º Bimestre (Jan–Fev)",
@@ -1000,6 +988,11 @@ def resumo_orgao(p):
             ) + "."
     if perfil != "Câmara" and p["inicio"] == 1:
         p["taxa_cenario"], p["meta_periodo"] = an.parametros(p)
+    if b and perfil in ("Consolidado", "Prefeitura", "Câmara"):
+        aviso = db.aviso(d, g, leg)
+        if aviso:
+            st.warning(aviso)
+    gerencial.evolucao(p)
     paginas = gerencial.analise_recorte(p, municipal, ref)
     if not paginas:
         st.info(
@@ -1341,6 +1334,9 @@ def consulta_fiscal(nome, ibge, ano, k):
             st.rerun()
     if not pronto:
         return
+    aviso = db.aviso(atual["dados"])
+    if aviso:
+        st.warning(aviso)
     if atual["dados"].empty:
         st.info("O Siconfi não retornou declaração para o período selecionado.")
         return
@@ -1382,6 +1378,14 @@ def main():
                 "Depois de entrar, use o menu lateral → Alterar senha → Salvar e sair. A senha é pessoal e deve permanecer em sigilo."
             )
         return
+    try:
+        atualizacao.iniciar()
+        historico_ok = True
+    except Exception:
+        historico_ok = False
+        st.warning(
+            "Banco fiscal indisponível. O histórico e a coleta automática estão temporariamente desativados."
+        )
     ss = st.session_state
     user = auth.sessao(ss.get("ticket"))
     if not user:
@@ -1415,6 +1419,8 @@ def main():
         st.markdown(f"[Manual da STN ↗]({f.MDF})")
     if area == "Administração" and admin:
         st.subheader(area)
+        if historico_ok:
+            atualizacao.painel()
         auth.administrar(user, MUNICIPIOS)
         return
     if area == "Alterar senha":
@@ -1806,6 +1812,7 @@ def main():
                 conjuntos(p)
             if not isolado:
                 fontes(p, ctx)
+    p = coleta.com_historico(p)
     if isolado:
         filtro = grupo if grupo in tcesp.CATEGORIAS else None
         orgaos = tcesp.orgaos(p, filtro)
@@ -1859,6 +1866,7 @@ def main():
             return
         p = {**p, "orgao": orgao, "locais": {}}
     with resultado:
+        db.exibir_origem(p, p.get("df_rreo"), p.get("df_rgf_e"), p.get("df_rgf_l"))
         if (
             (isinstance(k, tuple) and bool(k) and set(k) <= {"rgf", "pessoal"})
             or p.get("consultado")
