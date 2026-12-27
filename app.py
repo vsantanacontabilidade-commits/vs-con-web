@@ -358,9 +358,9 @@ def cobertura(p):
                     st.error("Confira o formato, o tipo e o mês do arquivo.")
                 else:
                     t.setdefault("partes", {})[(m, tipo)] = df
-                    t.setdefault("status", {})[(m, tipo)] = (
-                        f"Importado • {len(df)} registros"
-                    )
+                    t.setdefault("status", {})[
+                        (m, tipo)
+                    ] = f"Importado • {len(df)} registros"
                     p["tcesp"] = tcesp.montar(t["partes"], t["status"], meses[-1])
                     p["preferida"] = "TCE-SP"
                     st.rerun()
@@ -666,9 +666,11 @@ def entrada_execucao(p, ctx):
             grupo_manual = st.selectbox(
                 "Abrangência",
                 ["Consolidado", *tcesp.CATEGORIAS],
-                index=ABRANGENCIAS.index(st.session_state.grupo_ativo)
-                if st.session_state.get("grupo_ativo") in tcesp.CATEGORIAS
-                else 0,
+                index=(
+                    ABRANGENCIAS.index(st.session_state.grupo_ativo)
+                    if st.session_state.get("grupo_ativo") in tcesp.CATEGORIAS
+                    else 0
+                ),
             )
             tipo = "Consolidado" if grupo_manual == "Consolidado" else "Isolado"
             ent = st.text_input(
@@ -866,8 +868,8 @@ def fontes(p, ctx):
     )
 
 
-def filtrar_fonte(p, k):
-    modo = st.selectbox(
+def filtrar_fonte(p, k, modo=None):
+    modo = modo or st.selectbox(
         "Filtrar por", ["Todas as fontes", *fr.CAMPOS], key="criterio_fonte"
     )
     if modo not in fr.CAMPOS:
@@ -906,7 +908,7 @@ def filtrar_fonte(p, k):
         st.info("Nenhum código disponível para o filtro selecionado.")
         return None
     codigo = st.selectbox(
-        modo,
+        "Código da fonte" if modo == "Fonte de recurso" else "Código STN",
         sorted(fontes),
         format_func=lambda v: (
             fontes[v] if fontes[v].startswith(v) else f"{v} • {fontes[v]}"
@@ -929,9 +931,11 @@ def selecionar_relatorio(independente):
     )
     marcados = lote.selecionar(
         opcoes,
-        st.session_state.origem_ativa
-        if independente
-        else st.session_state.origem_ativa + "_" + st.session_state.grupo_ativo,
+        (
+            st.session_state.origem_ativa
+            if independente
+            else st.session_state.origem_ativa + "_" + st.session_state.grupo_ativo
+        ),
     )
     if marcados is not None:
         return marcados
@@ -949,39 +953,45 @@ def selecionar_relatorio(independente):
 
 
 def resumo_orgao(p):
-    from impressao import imprimir
-
-    blocos = []
-    notas = []
-    for k in ("rec", "des"):
-        if p["inicio"] == 1 and k in p.get("quadros", {}):
-            _, nota, tabelas = orcamento.relatorio(p, k)
-            if tabelas:
-                blocos.append((f.REL[k], tabelas[-1][1].tail(1)))
-        else:
-            _, nota, tabelas = tcesp.relatorio(p, k)
-            if tabelas:
-                blocos.append((f.REL[k], tabelas[0][1]))
-        notas.append(f.REL[k] + " • " + nota)
-    if not blocos:
-        st.info("Ainda não há movimentos do órgão selecionado.")
-        return
-    ref = "Órgão • " + p["orgao"]
-    if p.get("filtro_fonte"):
-        ref += " • " + " ".join(p["filtro_fonte"])
-    st.subheader(ref)
-    for titulo, df in blocos:
-        st.write(titulo)
-        st.table(
-            df.style.format({c: numero for c in df.columns[1:]}, na_rep="—"),
-            hide_index=True,
+    perfil = tcesp.categoria(p["orgao"]) if p.get("orgao") else "Consolidado"
+    b = p["fim"] // 2
+    municipal = ref = None
+    if b and perfil in ("Consolidado", "Prefeitura", "Câmara"):
+        chave = (p["ibge"], p["ano"], b)
+        if p.get("ref_gerencial") is None or p["ref_gerencial"][0] != chave:
+            with st.spinner("Verificando metas e limites do município…"):
+                dados = gerencial.consultar(*chave)
+                if dados[0].empty and b > 1:
+                    anterior = gerencial.consultar(*chave[:2], b - 1)
+                    if not anterior[0].empty:
+                        dados = anterior
+                        b -= 1
+                st.session_state.pack["ref_gerencial"] = (chave, b, dados)
+        _, b, (d, g, periodo, leg) = st.session_state.pack["ref_gerencial"]
+        base = st.session_state.get("base_gerencial")
+        saldos = base[3] if base and base[:3] == (p["ibge"], p["ano"], b) else {}
+        if not d.empty or not g.empty or not leg.empty or saldos:
+            municipal = gerencial.quadros(d, g, b, periodo, saldos, p["ano"], leg)
+            ref = (
+                "RGF " + (periodo or "indisponível")
+                if perfil == "Câmara"
+                else f"Referência municipal até {2*b:02d}/{p['ano']}"
+            ) + "."
+    paginas = gerencial.analise_recorte(p, municipal, ref)
+    if not paginas:
+        st.info(
+            "Sem valores para esta combinação. Confira a cobertura e os arquivos importados."
         )
-    for nota in notas:
-        st.caption(nota)
-    dados = imprimir({**p, "resumo_orgao": True}, "rec", (ref, " ".join(notas), blocos))
+        return
+    dados = gerencial.pdf(p["mun_nome"], p["ano"], b, paginas, recorte=p)
     previa.exibir(
-        dados, f"VS_Orgao_{p['ibge']}_{p['ano']}_{p['fim']:02d}.pdf", "Consulta"
+        dados, f"VS_Gerencial_{p['ibge']}_{p['ano']}_{p['fim']:02d}.pdf", "Consulta"
     )
+    for pagina in paginas:
+        for titulo, cols, rows, nota in pagina:
+            st.markdown("#### " + titulo)
+            st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
+            st.write(nota)
 
 
 def visualizar(p, k, poder="E"):
@@ -1023,9 +1033,12 @@ def visualizar(p, k, poder="E"):
                 opcoes = ["TCE-SP"]
             else:
                 opcoes.insert(
-                    0
-                    if "busca_portal" in st.session_state or not p["tcesp"][tipo].empty
-                    else 1,
+                    (
+                        0
+                        if "busca_portal" in st.session_state
+                        or not p["tcesp"][tipo].empty
+                        else 1
+                    ),
                     "TCE-SP",
                 )
         if k in p.get("quadros", {}) and p.get("inicio") == 1:
@@ -1162,11 +1175,15 @@ def visualizar(p, k, poder="E"):
         + (
             f"{p['freq']}{p['periodo']}_{poder}"
             if k in ("pessoal", "rgf")
-            else f"M{x.get('inicio', 1):02d}"
-            if independente
-            else f"M{p['inicio']:02d}_M{p['fim']:02d}"
-            if "inicio" in p and k in ("rec", "des")
-            else f"B{p['bimestre']}"
+            else (
+                f"M{x.get('inicio', 1):02d}"
+                if independente
+                else (
+                    f"M{p['inicio']:02d}_M{p['fim']:02d}"
+                    if "inicio" in p and k in ("rec", "des")
+                    else f"B{p['bimestre']}"
+                )
+            )
         )
         + (f"_M{x['mes']}_{x['origem'].split()[0]}_{x['tipo']}" if x else "")
         + (
@@ -1317,11 +1334,13 @@ def main():
             st.subheader("Primeiro acesso")
             st.info("Aguardando a configuração da senha inicial pelo administrador.")
             with st.expander("Onde cadastrar a primeira senha?", expanded=True):
-                st.markdown("""1. Entre no [painel do Streamlit](https://share.streamlit.io/) com a conta responsável pelo VS Con.
+                st.markdown(
+                    """1. Entre no [painel do Streamlit](https://share.streamlit.io/) com a conta responsável pelo VS Con.
 2. Ao lado de **vs-con-web**, abra **⋮** e escolha **Configurações** (*Settings*).
 3. Na aba **Segredos** (*Secrets*), adicione a chave `VS_ADMIN_PASSWORD` e atribua uma senha exclusiva de 8 a 256 caracteres entre aspas. Preserve as demais configurações.
 4. Clique em **Salvar** (*Save*) e, no menu **⋮**, escolha **Reiniciar aplicativo** (*Reboot app*).
-5. Volte ao VS Con e entre com o usuário `admin` e a senha cadastrada.""")
+5. Volte ao VS Con e entre com o usuário `admin` e a senha cadastrada."""
+                )
             st.caption(
                 "Depois de entrar, use o menu lateral → Alterar senha → Salvar e sair. A senha é pessoal e deve permanecer em sigilo."
             )
@@ -1375,9 +1394,9 @@ def main():
     origem = st.radio(
         "Origem dos dados",
         origens,
-        index=origens.index(ss.origem_ativa)
-        if ss.get("origem_ativa") in origens
-        else 0,
+        index=(
+            origens.index(ss.origem_ativa) if ss.get("origem_ativa") in origens else 0
+        ),
         horizontal=True,
     )
     ss.origem_ativa = origem
@@ -1501,23 +1520,30 @@ def main():
         key="ambito_exec",
     )
     ss.grupo_ativo = grupo
-    if not arquivos and grupo == "Consolidado":
-        modo = st.radio(
-            "Formato do relatório",
-            ["Gerencial do Executivo", "Relatórios detalhados"],
-            horizontal=True,
-            key="visao_oficial",
+    modo = st.radio(
+        "Formato do relatório",
+        ["Gerencial", "Relatórios detalhados"],
+        horizontal=True,
+        key="visao_oficial",
+    )
+    curto = modo == "Gerencial"
+    criterio = None
+    if curto:
+        criterio = st.selectbox(
+            "Fonte de recurso",
+            ["Todas as fontes", *fr.CAMPOS],
+            key="fonte_gerencial",
+            format_func=lambda x: (
+                "Por código da fonte de recurso" if x == "Fonte de recurso" else x
+            ),
         )
-        if modo == "Gerencial do Executivo":
+        if grupo == "Consolidado" and criterio == "Todas as fontes" and not arquivos:
             gerencial.tela(nome, ibge, ano)
             return
-    if grupo != "Consolidado":
-        st.caption(
-            "O órgão é identificado pelo nome nos movimentos recebidos. Os demonstrativos do município ou do Poder são identificados separadamente."
-        )
-    curto = grupo != "Consolidado" and st.toggle(
-        "Resumo de receita e despesa por órgão", key="curto_" + grupo
-    )
+        if criterio != "Todas as fontes":
+            st.caption(
+                "Escolha o código entre as fontes identificadas após a consulta ou importação."
+            )
     k = ("rec", "des") if curto else selecionar_relatorio(False)
     if grupo != "Consolidado" and k in ("rec", "des"):
         st.caption(
@@ -1600,9 +1626,11 @@ def main():
         ss.pop("pack", None)
         ss.ctx = ctx
     if not arquivos and st.button(
-        "Atualizar consulta"
-        if ss.get("pack", {}).get("consultado")
-        else "Consultar dados oficiais",
+        (
+            "Atualizar consulta"
+            if ss.get("pack", {}).get("consultado")
+            else "Consultar dados oficiais"
+        ),
         type="primary",
         disabled="busca_portal" in ss,
     ):
@@ -1610,6 +1638,9 @@ def main():
             "Consultando 12 competências do TCE-SP e verificando as bases disponíveis…"
         ):
             if "pack" in ss:
+                if curto and fim >= 2:
+                    ss.pack.pop("ref_gerencial", None)
+                    f.consultar.clear(ibge, ano, fim // 2, "", "B")
                 if compativel and not isolado:
                     f.consultar.clear(ibge, ano, bim, "", "B")
             ss.pop("rgf_lote", None)
@@ -1623,6 +1654,7 @@ def main():
                 freq,
                 per,
                 compativel
+                and not curto
                 and (
                     not isolado
                     or (grupo in ("Prefeitura", "Câmara") and isinstance(k, tuple))
@@ -1637,7 +1669,7 @@ def main():
                     novo["avisos"].append(
                         "Histórico anterior indisponível no Siconfi. Confira as premissas de projeção."
                     )
-            if not isolado and novo["df_rreo"].empty and inicio == 1:
+            if not curto and not isolado and novo["df_rreo"].empty and inicio == 1:
                 for ref_bim in range(bim - 1, max(0, bim - 3), -1):
                     try:
                         dados_ref = f.consultar(ibge, ano, ref_bim, "", "B")
@@ -1709,9 +1741,9 @@ def main():
         if not isolado:
             st.warning(msg)
     resultado = st.container()
-    if execucao and inicio == 1:
+    if execucao and inicio == 1 and not curto:
         orcamento.entrada(p)
-    if p.get("consultado"):
+    if p.get("consultado") and not curto:
         with st.expander("TCE-SP • 12 competências consultadas"):
             st.dataframe(historico.cobertura(p), hide_index=True)
             st.caption(
@@ -1723,6 +1755,8 @@ def main():
         "Importar e exportar dados", on_change="rerun", key="ferramentas_" + ctx
     ) as ferramentas:
         if ferramentas.open:
+            if curto and inicio == 1:
+                orcamento.entrada(p)
             if not arquivos:
                 conjuntos(p)
             if not isolado:
@@ -1791,7 +1825,7 @@ def main():
             or p["tcesp"].get("partes")
         ):
             consulta = (
-                filtrar_fonte(p, k)
+                filtrar_fonte(p, k, criterio)
                 if execucao
                 and {"rec", "des", "emendas"}.intersection(
                     k if isinstance(k, tuple) else [k]
@@ -1808,15 +1842,19 @@ def main():
                         return
                     consulta = {**consulta, "simulacao": simulacao}
             if consulta is not None:
-                if p.get("consultado") and (
-                    isinstance(k, tuple) or p.get("referencia_anterior") is not None
+                if (
+                    not curto
+                    and p.get("consultado")
+                    and (
+                        isinstance(k, tuple) or p.get("referencia_anterior") is not None
+                    )
                 ):
                     historico.resumo(consulta)
                 if curto:
                     resumo_orgao(consulta)
                 else:
                     visualizar(consulta, k)
-                if p.get("consultado") and execucao:
+                if not curto and p.get("consultado") and execucao:
                     with st.expander("Movimentos mensais • 12 competências"):
                         tab = historico.movimentos(consulta)
                         if len(tab.columns) > 1:

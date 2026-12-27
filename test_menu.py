@@ -32,15 +32,16 @@ class Menu(unittest.TestCase):
             at.text_input[1].input(os.environ["VS_ADMIN_PASSWORD"])
             at.button[0].click().run()
             self.assertEqual(at.sidebar.radio[0].value, "Relatórios")
-            self.assertEqual(
-                at.radio(key="visao_oficial").value, "Gerencial do Executivo"
-            )
+            self.assertEqual(at.radio(key="visao_oficial").value, "Gerencial")
             self.assertFalse(at.expander)
             self.assertIn("Câmara", at.selectbox(key="ambito_exec").options)
             at.selectbox(key="ambito_exec").select("Câmara")
             at.selectbox[0].select("Sorocaba").run()
             self.assertEqual(at.selectbox(key="ambito_exec").value, "Câmara")
             self.assertEqual(at.selectbox[0].value, "Sorocaba")
+            self.assertEqual(at.radio(key="visao_oficial").value, "Gerencial")
+            self.assertIn("Fonte STN", at.selectbox(key="fonte_gerencial").options)
+            at.radio(key="visao_oficial").set_value("Relatórios detalhados").run()
             self.assertNotIn(
                 "Despesa com Ensino", at.selectbox(key="tema_oficial").options
             )
