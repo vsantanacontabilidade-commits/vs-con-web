@@ -983,15 +983,17 @@ def resumo_orgao(p):
             "Sem valores para esta combinação. Confira a cobertura e os arquivos importados."
         )
         return
-    dados = gerencial.pdf(p["mun_nome"], p["ano"], b, paginas, recorte=p)
-    previa.exibir(
-        dados, f"VS_Gerencial_{p['ibge']}_{p['ano']}_{p['fim']:02d}.pdf", "Consulta"
-    )
-    for pagina in paginas:
-        for titulo, cols, rows, nota in pagina:
-            st.markdown("#### " + titulo)
-            st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
-            st.write(nota)
+    titulos = ["Análise do recorte", "Referência municipal"][: len(paginas)]
+    if perfil in ("Consolidado", "Prefeitura", "Câmara"):
+        v = gerencial.controles.entrada(p["mun_nome"], p["ano"], p["fim"])
+        if v is None:
+            return
+        pagina = [gerencial.controles.camara(v, p["ano"], p["fim"])]
+        if perfil != "Câmara":
+            pagina.append(gerencial.controles.suplementacao(v))
+        paginas.append(pagina)
+        titulos.append("Controles anuais • todas as fontes")
+    gerencial.emitir(p["mun_nome"], p["ibge"], p["ano"], b, paginas, titulos, p)
 
 
 def visualizar(p, k, poder="E"):
@@ -1538,7 +1540,7 @@ def main():
             ),
         )
         if grupo == "Consolidado" and criterio == "Todas as fontes" and not arquivos:
-            gerencial.tela(nome, ibge, ano)
+            gerencial.tela(nome, ibge, ano, MUNICIPIOS[nome]["slug"])
             return
         if criterio != "Todas as fontes":
             st.caption(

@@ -122,7 +122,7 @@ def obter(url):
         _proxima = time.monotonic() + 1.5
         r = requests.get(
             url,
-            timeout=(3, 9),
+            timeout=(8, 20),
             headers={"Accept": "application/json, application/xml, text/xml, */*"},
         )
         if r.status_code == 429:
@@ -131,11 +131,12 @@ def obter(url):
         return r
 
 
-def mensal(slug, ano, mes, tipo):
+def mensal(slug, ano, mes, tipo, *, primeiro_xml=False):
     erros = []
-    for host, formato in [(BASE, "json"), (BASE.replace("://", "://www."), "xml")]:
+    formatos = ("xml", "json") if primeiro_xml else ("json", "xml")
+    for formato in formatos:
         try:
-            r = obter(f"{host}/api/{formato}/{tipo}/{slug}/{ano}/{mes}")
+            r = obter(f"{BASE}/api/{formato}/{tipo}/{slug}/{ano}/{mes}")
             if r is None:
                 return None, "Limite de consultas do TCE-SP"
             if r.status_code != 200:
@@ -203,7 +204,10 @@ def consultar(
             for chave in jobs[i:]:
                 status[chave] = "Na fila • limite do TCE-SP"
             break
-        df, msg = mensal(slug, ano, *j)
+        if status.get(j, "").startswith("Limite de consultas"):
+            df, msg = mensal(slug, ano, *j, primeiro_xml=True)
+        else:
+            df, msg = mensal(slug, ano, *j)
         status[j] = msg
         if df is not None:
             partes[j] = df

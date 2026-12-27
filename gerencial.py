@@ -1,6 +1,7 @@
 """Síntese municipal do Executivo. A mesma estrutura alimenta a tela e o PDF."""
 
 from io import BytesIO
+from zipfile import BadZipFile
 from decimal import Decimal
 from datetime import date
 import pandas as pd
@@ -16,6 +17,10 @@ import fiscal as f
 import apuracao as ap
 import conferencia as conf
 import previa
+import controles
+import dados_abertos
+import coleta
+import tcesp
 
 
 def fmt(x):
@@ -251,7 +256,8 @@ def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
         oficial_pct = f.cel(s, codigos[i], "% Aplicado.*") if i < 3 else None
         indice = local if local is not None else oficial_pct
         if local is None and oficial_pct is not None:
-            base = uso = None
+            base = None
+            uso = f.cel(s, codigos[i], "Valor Apurado.*")
         status = (
             "Sem apuração"
             if indice is None
@@ -523,8 +529,8 @@ def ordenar(q):
     return [[resultado, metas, projecoes, restos], [limites, receita, despesa]]
 
 
-def pdf(nome, ano, b, paginas, *, recorte=None):
-    if recorte is None:
+def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
+    if recorte is None and secoes is None:
         paginas = ordenar(paginas)
     mes = 2 * b if recorte is None else recorte["fim"]
     titulos = (
@@ -560,7 +566,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None):
         texto(
             112,
             h - 31,
-            titulos[i],
+            (secoes or titulos)[i],
             19,
             "#ffffff",
             True,
@@ -589,7 +595,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None):
             larguras = [1] * len(cols)
             if titulo.startswith("Resultados acumulados"):
                 larguras = [2.4, 1, 1.9]
-            elif cols[0] in ("Indicador", "Tipo"):
+            elif cols[0] in ("Indicador", "Tipo", "Controle"):
                 larguras[0] = 1.6
                 larguras[-1] = 1.45
             passo = (w - 62) / sum(larguras)
@@ -635,7 +641,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None):
         texto(
             31,
             18,
-            "RREO 1, 6 e 14  •  RGF 1 e 6  •  LC 141/2012, Lei 14.113/2020, LRF e Resoluções SF 40 e 43/2001.",
+            "VS Con • Acompanhamento gerencial | TCE-SP, Siconfi e dados complementares quando informados.",
             9,
             "#405970",
         )
@@ -674,7 +680,188 @@ def consultar(ibge, ano, b, atualizar=False):
     return d, g, ref, pd.DataFrame()
 
 
-def tela(nome, ibge, ano):
+def trilha_tce(p, rcl_oficial=None):
+    rcl = (
+        dict(p["rcl_tce"].itertuples(index=False, name=None))
+        if p.get("rcl_tce") is not None
+        else {}
+    )
+    final = rcl.get(f"{p['fim']:02d}/{p['ano']}")
+
+    registros = []
+    for mes in range(1, p["fim"] + 1):
+        saldos, _, _, _ = recortar({**p, "inicio": mes, "fim": mes, "quadros": {}})
+        registros.append(
+            [
+                f"{mes:02d}/{p['ano']}",
+                *[
+                    fmt(saldos.get(k))
+                    for k in ("Receita arrecadada", "Empenhada", "Liquidada", "Paga")
+                ],
+                fmt(rcl.get(f"{mes:02d}/{p['ano']}")),
+            ]
+        )
+    anteriores = any(
+        msg.startswith("Consulta anterior")
+        for msg in p["tcesp"].get("status", {}).values()
+    )
+    importados = any(
+        msg.startswith("Importado") for msg in p["tcesp"].get("status", {}).values()
+    )
+    nota = "Traço indica ausência de lançamento identificado. Empenhos incluem reforços e descontam anulações. Não some as etapas da despesa."
+    if final is not None:
+        nota += " RCL de 12 meses em cada competência. Não somar."
+        if rcl_oficial is not None:
+            nota += (
+                " RCL final confere com o RREO."
+                if f.calc(final, rcl_oficial) == 0
+                else " Diferença de R$ "
+                + fmt(f.calc(final, rcl_oficial))
+                + " frente à RCL do RREO."
+            )
+    else:
+        nota += " RCL final indisponível no TCE-SP."
+    if p.get("rcl_origem") == "Arquivo enviado pelo usuário":
+        nota += " RCL importada pelo usuário."
+    if anteriores:
+        nota += " Há retornos de consulta anterior."
+    if importados:
+        nota += " Inclui arquivos importados."
+    bloco = (
+        "Movimentos mensais • órgãos com registros",
+        ["Mês", "Arrecadação", "Empenhos líquidos", "Liquidações", "Pagamentos", "RCL"],
+        registros,
+        nota,
+    )
+    df = p["tcesp"]["receitas"]
+    if df.empty or "ds_alinea" not in df:
+        return [bloco]
+    cod = df.ds_alinea.fillna("").str.strip()
+    aplic = df.get("ds_cd_aplicacao_fixo", pd.Series("", index=df.index)).fillna("")
+    linhas = []
+    for nome, mascara in [
+        ("Impostos", cod.str.startswith("111")),
+        ("FPM • todas as parcelas", cod.str.startswith("171151")),
+        ("ITR", cod.str.startswith("171152")),
+        ("ICMS", cod.str.startswith("172150")),
+        ("IPVA", cod.str.startswith("172151")),
+        ("IPI • exportação", cod.str.startswith("172152")),
+        ("Transferência Fundeb", cod.str.startswith("175150")),
+        (
+            "Rendimentos Fundeb",
+            cod.str.startswith("1321") & aplic.str.contains("FUNDEB", case=False),
+        ),
+    ]:
+        vals = df.loc[mascara, "centavos"]
+        totais = (
+            [int(x.sum()) / 100 for x in [vals[vals > 0], vals[vals < 0], vals]]
+            if not vals.empty
+            else [None] * 3
+        )
+        linhas.append([nome, *map(fmt, totais)])
+    return [
+        bloco,
+        (
+            "Receitas identificadas • competências recebidas",
+            ["Indicador", "Créditos", "Valores negativos", "Líquido"],
+            linhas,
+            "Conferência por alínea. Para calcular os pisos, separe o FPM extraordinário, as retenções do Fundeb, estornos e demais ajustes. Não use o líquido desta tabela como base automática.",
+        ),
+    ]
+
+
+def relatorio_municipal(p, d, g, ref, leg, saldos, cenario, documentos):
+    b = p["fim"] // 2
+    a = f.anexo(d, 1)
+    rec, emp, pago = f.conta(a)
+    oficiais = [rec, emp, f.liquidada(a), pago]
+    v, m, proj, _ = recortar({**p, "quadros": {}, "inicio": 1})
+    valores = dict(saldos)
+    usados = []
+    for chave, nome in zip(
+        ["Total - Arrecadada", *ap.DESPESAS[2:]],
+        ["Receita arrecadada", "Empenhada", "Liquidada", "Paga"],
+    ):
+        if nome in proj and chave not in valores:
+            if (
+                oficiais[
+                    ["Receita arrecadada", "Empenhada", "Liquidada", "Paga"].index(nome)
+                ]
+                is None
+            ):
+                valores[chave] = v[nome]
+                usados.append(nome)
+    paginas = ordenar(quadros(d, g, b, ref, valores, p["ano"], leg, cenario))
+    if usados:
+        q = paginas[0][0]
+        paginas[0][0] = (
+            *q[:3],
+            q[3]
+            + " Movimentos do TCE-SP usados em "
+            + ", ".join(usados)
+            + ". Conferir abrangência dos órgãos.",
+        )
+    inicial = f.cel(a, "TotalReceitas", "PREVISÃO INICIAL.*")
+    if inicial is None:
+        inicial = saldos.get("Total - Prevista")
+    if rec is None:
+        rec = valores.get("Total - Arrecadada")
+    prevista = (
+        ap.projetar(rec, cenario[1], cenario[0], 2 * b)
+        if cenario and b < 6
+        else f.proj(rec, b)
+    )
+    paginas.append(
+        [
+            controles.confronto(p, v, m, proj, oficiais),
+            controles.excesso(documentos, inicial, prevista),
+            controles.suplementacao(documentos),
+            controles.camara(documentos, p["ano"], p["fim"]),
+        ]
+    )
+    paginas.append(
+        trilha_tce(p, f.cel(f.anexo(d, 3), "RREO3ReceitaCorrenteLiquida", "TOTAL .*"))
+    )
+    return paginas
+
+
+def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
+    if len(titulos) != len(paginas):
+        raise ValueError("Seção sem título")
+    opcoes = {t: q for t, q in zip(titulos, paginas)}
+    quadros_avulsos = {
+        "Quadro • " + quadro[0]: (titulo, quadro)
+        for titulo, pagina in opcoes.items()
+        for quadro in pagina
+    }
+    selecao = st.selectbox(
+        "PDF e impressão",
+        ["Relatório completo", *opcoes, *quadros_avulsos],
+        key="saida_" + str((ibge, ano, b, titulos)),
+    )
+    if selecao in quadros_avulsos:
+        titulo, quadro = quadros_avulsos[selecao]
+        exportar = {titulo: [quadro]}
+    else:
+        exportar = (
+            opcoes if selecao == "Relatório completo" else {selecao: opcoes[selecao]}
+        )
+    dados = pdf(
+        nome, ano, b, list(exportar.values()), recorte=recorte, secoes=list(exportar)
+    )
+    previa.exibir(
+        dados,
+        f"VS_Gerencial_{ibge}_{ano}_{(recorte or {}).get('fim',2*b):02d}.pdf",
+        "Consulta",
+    )
+    for pagina in exportar.values():
+        for titulo, cols, rows, nota in pagina:
+            st.markdown("#### " + titulo)
+            st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
+            st.write(nota)
+
+
+def tela(nome, ibge, ano, slug):
     st.subheader("Análise gerencial do município")
     st.caption(
         "Orçamento municipal consolidado, pessoal por Poder e restos a pagar do Executivo. Valores em reais."
@@ -697,6 +884,15 @@ def tela(nome, ibge, ano):
     )
     ss = st.session_state
     chave = (ibge, ano, b)
+    ctx = f"{ibge} / {ano} / B{b}"
+    if ss.get("ctx") != ctx:
+        coleta.interromper()
+        for item in ("pack", "arquivo_atual", "pdf_atual", "resumo_chave"):
+            ss.pop(item, None)
+        ss.ctx = ctx
+    documentos = controles.entrada(nome, ano, 2 * b)
+    if documentos is None:
+        return
     with st.popover("Apurar com balancetes"):
         st.write(
             "Envie o balancete da receita por fonte 01 e o AGRREO municipal em PDF no leiaute compatível, ou o modelo preenchido em CSV ou Excel."
@@ -777,46 +973,96 @@ def tela(nome, ibge, ano):
                         )
                     ],
                 )
-    chave = (*chave, tuple(sorted(saldos.items())), cenario)
-    ativo = ss.get("resumo_chave") == chave
+    ativo = ss.get("resumo_chave") == chave and "pack" in ss
     if st.button(
-        "Atualizar consulta" if ativo else "Consultar dados oficiais", type="primary"
+        "Atualizar consulta" if ativo else "Consultar dados oficiais",
+        type="primary",
+        disabled="busca_portal" in ss,
     ):
-        with st.spinner("Conferindo orçamento, limites e resultados no Siconfi…"):
-            d, g, ref, leg = consultar(ibge, ano, b, ativo)
-            if d.empty and g.empty and not saldos:
-                st.warning(
-                    "O Siconfi não retornou o RREO deste período. Escolha um fechamento publicado ou tente novamente."
-                )
-                ss.pop("resumo_chave", None)
-                return
-            ss.base_gerencial = (ibge, ano, b, saldos)
-            ss.resumo_quadros = quadros(d, g, b, ref, saldos, ano, leg, cenario)
-            ss.resumo_pdf = pdf(nome, ano, b, ss.resumo_quadros)
+        base = dict(ibge=ibge, ano=ano, fim=2 * b, inicio=1, mun_nome=nome)
+        coleta.iniciar(slug, base, ss.get("pack", {}))
+        mantidos = {
+            k: ss.pack[k]
+            for k in ("quadros", "rcl_tce", "rcl_origem", "anexos", "caixa")
+            if k in ss.get("pack", {})
+        }
+        ss.pack = dict(
+            **base,
+            bimestre=b,
+            freq="B",
+            periodo=b,
+            anexos={},
+            avisos=[],
+            df_rreo=pd.DataFrame(),
+            df_rgf_e=pd.DataFrame(),
+            df_rgf_l=pd.DataFrame(),
+            consultado=True,
+        )
+        ss.pack.update(mantidos)
+        with st.spinner("Consultando o TCE-SP e conferindo as declarações do Siconfi…"):
+            ss.retorno_fiscal = consultar(ibge, ano, b, ativo)
+            ss.pack["df_rreo"] = ss.retorno_fiscal[0]
+            if ss.pack.get("rcl_origem") != "Arquivo enviado pelo usuário":
+                ss.pack.pop("rcl_tce", None)
+                try:
+                    ss.pack["rcl_tce"] = dados_abertos.consultar_rcl(nome, ano, 2 * b)
+                    ss.pack["rcl_origem"] = "TCE-SP • Base aberta"
+                except (
+                    requests.RequestException,
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    ArithmeticError,
+                    OSError,
+                    BadZipFile,
+                ):
+                    ss.pack["avisos"].append(
+                        "RCL do TCE-SP indisponível. Confira a referência do RREO."
+                    )
             ss.resumo_chave = chave
-            st.rerun()
+        st.rerun()
+    if "busca_portal" in ss:
+        coleta.acompanhar()
+        st.caption(
+            "Consulta em andamento. O relatório será atualizado automaticamente com os meses recebidos."
+        )
     if not ativo:
         return
-    if saldos:
-        st.download_button(
-            "Baixar rubricas conferidas",
-            ap.modelo(nome, ano, 2 * b, saldos),
-            f"Rubricas_{ibge}_{ano}_{2 * b:02d}.csv",
-            "text/csv",
-            on_click="ignore",
+    ss.base_gerencial = (ibge, ano, b, saldos)
+    d, g, ref, leg = ss.retorno_fiscal
+    if d.empty:
+        st.warning(
+            "RREO indisponível. Apenas séries completas do TCE-SP e saldos conferidos podem preencher a execução."
         )
-    previa.exibir(
-        ss.resumo_pdf, f"VS_Executivo_{ibge}_{ano}_{2 * b:02d}.pdf", "Consulta"
+    if not ss.pack["tcesp"]["partes"] and "busca_portal" not in ss:
+        st.warning(
+            "Sem movimentos do TCE-SP. Confira as declarações disponíveis ou importe os arquivos do município."
+        )
+    paginas = relatorio_municipal(ss.pack, d, g, ref, leg, saldos, cenario, documentos)
+    emitir(
+        nome,
+        ibge,
+        ano,
+        b,
+        paginas,
+        [
+            "Resultados e projeções",
+            "Limites e execução",
+            "TCE-SP e controles legais",
+            "Movimentos do TCE-SP",
+        ],
     )
     st.caption(
         "Traço indica dado indisponível. Valores parciais não certificam o fechamento anual."
     )
-    for pagina in ordenar(ss.resumo_quadros):
-        for titulo, cols, rows, nota in pagina:
-            st.markdown("#### " + titulo)
-            st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
-            st.write(nota)
-
+    if saldos:
+        st.download_button(
+            "Baixar rubricas conferidas",
+            ap.modelo(nome, ano, 2 * b, saldos),
+            f"Rubricas_{ibge}_{ano}_{2*b:02d}.csv",
+            "text/csv",
+            on_click="ignore",
+        )
     if ano == 2026:
         st.caption(
             "TCESP • SDG 04/2026 • confira a atualização das normas de educação integral até 01/07/2026. GP 15/2026 • confira o plano de trabalho, a finalidade e a rastreabilidade das emendas. Esses controles exigem documentos próprios."
@@ -986,7 +1232,11 @@ def analise_recorte(p, municipal=None, referencia=None):
     ]:
         if x == nomes[0] and perfil == "Câmara":
             continue
-        atual = f.calc(v.get(x), v.get(y))
+        atual = (
+            f.calc(v.get(x), v.get(y))
+            if p["inicio"] != 1 or (x in proj and y in proj)
+            else None
+        )
         futuro = f.calc(proj.get(x), proj.get(y))
 
         def ler(valor):

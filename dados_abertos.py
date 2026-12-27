@@ -165,6 +165,7 @@ def ler_base(data, tipo, p, *, substituir=False):
         ],
         "ano": [
             "ano",
+            "anoreferencia",
             "exercicio",
             "anexercicio",
             "anoexercicio",
@@ -198,6 +199,7 @@ def ler_base(data, tipo, p, *, substituir=False):
         "vl_despesa": ["vldespesa", "valordespesa", "valordadespesa"],
         "rcl": [
             "rcl",
+            "vrcl",
             "vlrcl",
             "valorrcl",
             "rclmensal",
@@ -206,6 +208,7 @@ def ler_base(data, tipo, p, *, substituir=False):
         ],
         **fr.ALIAS,
         "ds_alinea": ["dsalinea", "alinea"],
+        "ds_cd_aplicacao_fixo": ["dscdaplicacaofixo", "codigoaplicacao"],
     }
     converter = {v: k for k, vs in aliases.items() for v in vs}
     req = {"ano", "mes", "municipio"}
@@ -357,3 +360,15 @@ def arquivo_municipal(slug, municipio, ano, tipo):
         except (ValueError, requests.RequestException):
             continue
     return {}
+
+
+@st.cache_data(ttl=3600, max_entries=1, show_spinner=False)
+def arquivo_rcl():
+    return baixar("rcl_completo.zip")
+
+
+@st.cache_data(ttl=1800, max_entries=64, show_spinner=False)
+def consultar_rcl(nome, ano, fim):
+    return ler_base(
+        arquivo_rcl(), "rcl", dict(mun_nome=nome, ano=ano, inicio=1, fim=fim)
+    )

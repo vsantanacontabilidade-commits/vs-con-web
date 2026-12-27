@@ -26,7 +26,7 @@ class TestColeta(unittest.TestCase):
     def test_retoma_apenas_pendencias(self, mensal, csv):
         p = self.base()
 
-        def buscar(*args):
+        def buscar(*args, **kwargs):
             if mensal.call_count == 4:
                 return None, "Limite de consultas do TCE-SP"
             return pd.DataFrame([{"centavos": 100}]), "1 registro"
@@ -45,6 +45,9 @@ class TestColeta(unittest.TestCase):
         self.assertEqual(len(p["anterior"]["partes"]), 4)
         self.assertEqual(len(p["tcesp"]["partes"]), 20)
         self.assertEqual(mensal.call_count, 25)
+        self.assertEqual(
+            sum(bool(ch.kwargs.get("primeiro_xml")) for ch in mensal.call_args_list), 1
+        )
         self.assertEqual(len({c.args for c in mensal.call_args_list}), 24)
 
     @patch("historico.receitas_anuais", return_value={})
