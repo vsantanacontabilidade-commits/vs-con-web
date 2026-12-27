@@ -22,6 +22,7 @@ import dados_abertos
 import coleta
 import tcesp
 import analises as an
+import consultoria
 import base_fiscal as db
 
 
@@ -667,7 +668,11 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             texto(31, y, titulo, 13, verde, True, largura=w - 62)
             y -= 7
             larguras = [1] * len(cols)
-            if titulo.startswith("Como os indicadores"):
+            if titulo.startswith("Minuta para"):
+                larguras = [1, 3.3]
+            elif titulo.startswith("Alertas preventivos"):
+                larguras = [1.25, 1.7, 2.6]
+            elif titulo.startswith("Como os indicadores"):
                 larguras = [1, 4.8]
             elif titulo.startswith("Memória dos percentuais"):
                 larguras = [1.7, 2.6, 0.8, 1, 1.35]
@@ -686,7 +691,11 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 doc.rect(31, y - altura, w - 62, altura, fill=1, stroke=0)
                 x = 31
                 for k, (s, t) in enumerate(zip(row, larguras)):
-                    right = (k != 0 or cols[0] == "Fixada") and cols[-1] != "Método"
+                    right = (k != 0 or cols[0] == "Fixada") and cols[-1] not in (
+                        "Método",
+                        "Análise",
+                        "Providência",
+                    )
                     texto(
                         x + t * passo - 8 if right else x + 8,
                         y - altura / 2 - 3.5,
@@ -968,6 +977,16 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         for titulo, pagina in opcoes.items()
         for quadro in pagina
     }
+    preventivo = opcoes.get("Parecer técnico • minuta")
+    if preventivo:
+        linhas = preventivo[1][2]
+        if linhas[0][0] != "Acompanhamento":
+            principal = linhas[0]
+            st.warning(f"{principal[0]} • {principal[1]}. {principal[2]}")
+        else:
+            st.caption(
+                "Nenhum alerta nos testes aplicáveis. Consulte o parecer para conferir o escopo."
+            )
     saida = st.container(border=True, key="saida")
     metodo = saida.toggle(
         "Mostrar metodologia e incluir no PDF", value=False, key="metodo_relatorio"
@@ -979,7 +998,17 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         key="saida_" + str((ibge, ano, b, titulos)),
     )
     if selecao == "Relatório resumido":
-        exportar = {"Resumo gerencial": an.sintese(paginas)}
+        resumo = an.sintese(paginas)
+        if preventivo:
+            resumo = resumo + [
+                (
+                    preventivo[1][0],
+                    preventivo[1][1],
+                    preventivo[1][2][:3],
+                    "Principais ocorrências. Consulte a minuta para ver todos os alertas.",
+                )
+            ]
+        exportar = {"Resumo gerencial": resumo}
     elif selecao in quadros_avulsos:
         titulo, quadro = quadros_avulsos[selecao]
         exportar = {titulo: [quadro]}
@@ -1007,10 +1036,15 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
     dados = pdf(
         nome, ano, b, list(exportar.values()), recorte=recorte, secoes=list(exportar)
     )
+    arquivo = (
+        "Parecer_Minuta"
+        if selecao == "Parecer técnico • minuta"
+        else ("Resumo" if selecao == "Relatório resumido" else "Gerencial")
+    )
     with acoes:
         previa.exibir(
             dados,
-            f"VS_Gerencial_{ibge}_{ano}_{(recorte or {}).get('fim',2*b):02d}.pdf",
+            f"VS_{arquivo}_{ibge}_{ano}_{(recorte or {}).get('fim',2*b):02d}.pdf",
             "Consulta",
         )
     with st.container(key="quadros"):
@@ -1139,6 +1173,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         type="primary",
         disabled="busca_portal" in ss,
     ):
+        ss.pop(f"comparativo_{ibge}_{ano}_{2*b}", None)
         base = dict(ibge=ibge, ano=ano, fim=2 * b, inicio=1, mun_nome=nome)
         coleta.iniciar(slug, base, ss.get("pack", {}))
         mantidos = {
@@ -1220,22 +1255,17 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     visao = coleta.com_historico(ss.pack)
     evolucao(visao)
     paginas = relatorio_municipal(visao, d, g, ref, leg, saldos, cenario, documentos)
-    emitir(
-        nome,
-        ibge,
-        ano,
-        b,
-        paginas,
-        [
-            "Resultados e projeções",
-            "Limites e execução",
-            "TCE-SP e controles legais",
-            "Movimentos do TCE-SP",
-            "Projeção e memória fiscal",
-            "Cálculo dos percentuais",
-            "Fontes, créditos e emendas",
-        ],
-    )
+    titulos = [
+        "Resultados e projeções",
+        "Limites e execução",
+        "TCE-SP e controles legais",
+        "Movimentos do TCE-SP",
+        "Projeção e memória fiscal",
+        "Cálculo dos percentuais",
+        "Fontes, créditos e emendas",
+    ]
+    consultoria.incluir(visao, paginas, titulos, d)
+    emitir(nome, ibge, ano, b, paginas, titulos)
     st.caption(
         "Traço indica dado indisponível. Valores parciais não certificam o fechamento anual."
     )

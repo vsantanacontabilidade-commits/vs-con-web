@@ -23,6 +23,8 @@ from municipios import MUNICIPIOS
 import atualizacao
 import base_fiscal as db
 import gerencial
+import consultoria
+import assinaturas
 import analises as an
 import fontes_recurso as fr
 import historico
@@ -1021,6 +1023,7 @@ def resumo_orgao(p):
     if complementos:
         paginas.append(complementos)
         titulos.append("Fontes e classificações")
+    consultoria.incluir(p, paginas, titulos)
     gerencial.emitir(p["mun_nome"], p["ibge"], p["ano"], b, paginas, titulos, p)
 
 
@@ -1421,6 +1424,11 @@ def main():
         st.subheader(area)
         if historico_ok:
             atualizacao.painel()
+        with st.expander(
+            "Clientes e assinaturas", on_change="rerun", key="comercial"
+        ) as cadastro:
+            if cadastro.open:
+                assinaturas.painel(user)
         auth.administrar(user, MUNICIPIOS)
         return
     if area == "Alterar senha":
