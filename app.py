@@ -16,6 +16,7 @@ from defusedxml import ElementTree as ET
 
 import acesso as auth
 import audesp
+import cenarios
 import dados_abertos as abertos
 import fiscal as f
 import fontes_recurso as fr
@@ -896,9 +897,14 @@ def selecionar_relatorio(independente):
     opcoes = (
         {**{k: f.REL[k] for k in audesp.OPCOES}, "aud": "Resumo da execução mensal"}
         if independente
-        else f.REL
+        else lote.opcoes_perfil(st.session_state.grupo_ativo)
     )
-    marcados = lote.selecionar(opcoes, st.session_state.origem_ativa)
+    marcados = lote.selecionar(
+        opcoes,
+        st.session_state.origem_ativa
+        if independente
+        else st.session_state.origem_ativa + "_" + st.session_state.grupo_ativo,
+    )
     if marcados is not None:
         return marcados
     keys = list(opcoes)
@@ -937,7 +943,9 @@ def visualizar(p, k, poder="E"):
         )
         st.session_state["saldo_escolhido"] = escolha
         x = fontes[escolha]
-    elif k in audesp.OPCOES or k == "aud":
+    elif (k in audesp.OPCOES or k == "aud") and not (
+        k in cenarios.TEMAS and p.get("simulacao")
+    ):
         fontes = p.get("locais", {})
         if k == "aud" and not fontes:
             st.info(
@@ -982,7 +990,9 @@ def visualizar(p, k, poder="E"):
                 p.pop("caixa", None)
     if k == "rcl" and "rcl_tce" in p:
         escolha = st.selectbox("Fonte da RCL", ["TCE-SP", "Siconfi • RREO"])
-    if k in ("rgf", "rreo"):
+    if k in cenarios.TEMAS and p.get("simulacao"):
+        r = cenarios.relatorio(p, k)
+    elif k in ("rgf", "rreo"):
         df = p["df_rreo"] if k == "rreo" else p["df_rgf_" + poder.lower()]
         if df.empty:
             return
@@ -1025,6 +1035,11 @@ def visualizar(p, k, poder="E"):
         r = f.relatorio(p, k, poder)
     ref, nota, blocos = r
     if not blocos:
+        if k in cenarios.TEMAS and p.get("simulacao"):
+            st.info(
+                "Complete as premissas para projetar a receita ou a despesa. O fator histórico e os saldos financeiros são necessários para os cenários completos."
+            )
+            return
         if k == "emendas" or escolha == "Planilha • Lei 4.320/64":
             st.info(
                 "Preencha o modelo em Lei 4.320/64 para a competência, o órgão e a fonte selecionados."
@@ -1057,7 +1072,10 @@ def visualizar(p, k, poder="E"):
             )
         return
     st.markdown(f"**{ref} · {periodo(p, k)}**")
-    if blocos and all(tab.iloc[:, 1:].fillna(0).eq(0).all().all() for _, tab in blocos):
+    if blocos and all(
+        (tab.iloc[:, 1:].isna() | tab.iloc[:, 1:].eq(0)).all().all()
+        for _, tab in blocos
+    ):
         st.warning(
             "A fonte só retornou valores zerados ou ausentes. Confira o período e os arquivos antes de usar este relatório."
         )
@@ -1204,7 +1222,13 @@ def consulta_fiscal(nome, ibge, ano, k):
         poder = b.selectbox(
             "Poder",
             ["E", "L"],
-            index=int(ss.get("poder_ativo", "E") == "L"),
+            index=int(
+                ss.get("grupo_ativo") == "Câmara"
+                or (
+                    ss.get("grupo_ativo") != "Prefeitura"
+                    and ss.get("poder_ativo", "E") == "L"
+                )
+            ),
             format_func={"E": "Executivo", "L": "Legislativo"}.get,
             key="poder_rgf",
         )
@@ -1431,7 +1455,22 @@ def main():
         if p["locais"]:
             visualizar(p, k)
         return
+    grupo = st.selectbox(
+        "Abrangência",
+        ABRANGENCIAS,
+        index=ABRANGENCIAS.index(ss.get("grupo_ativo", "Consolidado")),
+        key="ambito_exec",
+    )
+    ss.grupo_ativo = grupo
     k = selecionar_relatorio(False)
+    if (
+        grupo != "Consolidado"
+        and not isinstance(k, tuple)
+        and k not in {"rec", "des", "emendas", *cenarios.TEMAS}
+    ):
+        st.caption(
+            "Este demonstrativo oficial refere-se ao município ou Poder indicado, sem rateio por entidade."
+        )
     if k in ("rreo", "rgf", "pessoal"):
         consulta_fiscal(nome, ibge, ano, k)
         return
@@ -1440,9 +1479,11 @@ def main():
         or isinstance(k, tuple)
         and bool(set(k) & {"rec", "des", "emendas"})
     )
+    projecao = bool(cenarios.TEMAS.intersection(k if isinstance(k, tuple) else [k]))
+    execucao = execucao or projecao
     isolado = False
     if execucao:
-        c, d, e = st.columns([1, 1, 1.5])
+        c, d = st.columns(2)
         inicio = c.number_input(
             "Mês inicial", 1, 12, value=ss.get("de_mes", 1), step=1, key="de_exec"
         )
@@ -1456,13 +1497,6 @@ def main():
             step=1,
             key="ate_exec",
         )
-        grupo = e.selectbox(
-            "Abrangência",
-            ABRANGENCIAS,
-            index=ABRANGENCIAS.index(ss.get("grupo_ativo", "Consolidado")),
-            key="ambito_exec",
-        )
-        ss.grupo_ativo = grupo
         isolado = grupo != "Consolidado"
         if (k == "emendas" or isinstance(k, tuple) and "emendas" in k) and inicio != 1:
             st.warning(
@@ -1521,8 +1555,27 @@ def main():
                     historico.buscar, MUNICIPIOS[nome]["slug"], nome, ano, fim
                 )
                 novo = carregar(
-                    nome, ibge, ano, bim, freq, per, compativel and not isolado
+                    nome,
+                    ibge,
+                    ano,
+                    bim,
+                    freq,
+                    per,
+                    compativel
+                    and (
+                        not isolado
+                        or (grupo in ("Prefeitura", "Câmara") and isinstance(k, tuple))
+                    ),
                 )
+                if projecao and compativel and not isolado and fim < 12:
+                    try:
+                        novo["historico_projecao"] = cenarios.historico(
+                            {**novo, "fim": fim}
+                        )
+                    except (requests.RequestException, ValueError, KeyError, TypeError):
+                        novo["avisos"].append(
+                            "Histórico anterior indisponível no Siconfi. Confira as premissas de projeção."
+                        )
                 if not isolado and novo["df_rreo"].empty and inicio == 1:
                     for ref_bim in range(bim - 1, max(0, bim - 3), -1):
                         try:
@@ -1574,7 +1627,7 @@ def main():
     if "pack" not in ss:
         ss.pack = carregar(nome, ibge, ano, bim, freq, per, False)
     p = ss.pack
-    p.update(inicio=inicio, fim=fim)
+    p.update(inicio=inicio, fim=fim, perfil=grupo)
     p.pop("orgao", None)
     p["locais"] = (
         {
@@ -1635,6 +1688,10 @@ def main():
                 placeholder="Selecione o órgão",
                 key=f"orgao_{ctx}_{grupo}",
             )
+        if not orgaos and projecao:
+            orgao = resultado.text_input(
+                "Nome do órgão para a simulação", key="sim_orgao_" + ctx + grupo
+            ).strip()
         if not orgao:
             if orgaos:
                 resultado.info("Escolha o órgão para ver os valores isolados.")
@@ -1658,13 +1715,30 @@ def main():
         if (
             (isinstance(k, tuple) and bool(k) and set(k) <= {"rgf", "pessoal"})
             or p.get("consultado")
+            or projecao
             or p["locais"]
             or p.get("quadros")
             or p["anexos"]
             or p.get("rcl_tce") is not None
             or p["tcesp"].get("partes")
         ):
-            consulta = filtrar_fonte(p, k) if execucao else p
+            consulta = (
+                filtrar_fonte(p, k)
+                if execucao
+                and {"rec", "des", "emendas"}.intersection(
+                    k if isinstance(k, tuple) else [k]
+                )
+                else p
+            )
+            if consulta is not None and projecao and not consulta.get("filtro_fonte"):
+                if inicio != 1 and not isinstance(k, tuple):
+                    st.warning("Para projetar até 31/12, use janeiro como mês inicial.")
+                    return
+                if inicio == 1:
+                    simulacao = cenarios.preparar(consulta)
+                    if simulacao is None:
+                        return
+                    consulta = {**consulta, "simulacao": simulacao}
             if consulta is not None:
                 if p.get("consultado") and (
                     isinstance(k, tuple) or p.get("referencia_anterior") is not None

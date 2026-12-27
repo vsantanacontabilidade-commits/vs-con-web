@@ -9,6 +9,7 @@ import requests
 import streamlit as st
 
 import audesp
+import cenarios
 import dados_abertos
 import fiscal
 import orcamento
@@ -16,10 +17,33 @@ import previa
 import tcesp
 from impressao import imprimir
 
+EXCLUSOES = {"educ", "fundeb", "eti", "rp", "saude", "aud", "resumo", "rreo"}
+
+
+def opcoes_perfil(grupo):
+    return {
+        k: n
+        for k, n in fiscal.REL.items()
+        if grupo in ("Consolidado", "Prefeitura") or k not in EXCLUSOES
+    }
+
+
+def referencias(p):
+    return (
+        p.get("perfil") in ("Prefeitura", "Câmara")
+        and p.get("inicio") == 1
+        and p.get("fim", 1) % 2 == 0
+        and not p.get("filtro_fonte")
+    )
+
 
 def selecionar(opcoes, grupo):
     if not st.toggle("Selecionar vários quadros", key="lote_" + grupo):
         return None
+    if grupo.startswith("Consultas oficiais_"):
+        st.caption(
+            "Análise completa • use Marcar todos para selecionar os quadros do perfil. Demonstrativos fiscais municipais e por Poder mantêm a abrangência oficial."
+        )
     prefixo = "quadro_" + grupo + "_"
     a, b = st.columns(2)
     todos = a.button("Marcar todos", key=prefixo + "todos", width="stretch")
@@ -66,11 +90,26 @@ def gerar(
     if restrito:
         fonte = "TCE-SP"
     for k in keys:
-        if restrito and k not in ("rec", "des", "emendas"):
+        simulado = k in cenarios.TEMAS and p.get("simulacao")
+        if (
+            restrito
+            and not simulado
+            and k not in ("rec", "des", "emendas")
+            and not (
+                referencias(p)
+                and (
+                    k in ("rgf", "pessoal", "rcl")
+                    or p["perfil"] == "Prefeitura"
+                    and k not in cenarios.TEMAS
+                )
+            )
+        ):
             faltantes.append(k)
             continue
         dados = p
-        if comunidade is not None:
+        if simulado:
+            r = cenarios.relatorio(p, k)
+        elif comunidade is not None:
             r = dados_abertos.quadro(comunidade, k)
         elif p.get("independente"):
             dados = {**p, "local": local}
@@ -103,6 +142,8 @@ def gerar(
             )
         else:
             r = fiscal.relatorio(p, k, poder)
+            if restrito and referencias(p) and k not in ("pessoal", "rgf"):
+                r = ("Consolidado municipal • " + r[0], *r[1:])
         if not r[2] or not any(df.iloc[:, 1:].notna().any().any() for _, df in r[2]):
             faltantes.append(k)
             continue
@@ -122,7 +163,7 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
     if restrito:
         fonte = "TCE-SP"
         st.info(
-            "Para filtro de fonte, órgão isolado ou intervalo fora do fechamento bimestral desde janeiro, o PDF inclui somente a execução e as emendas compatíveis."
+            "O PDF identifica a abrangência dos quadros disponíveis. A execução isolada não é substituída por totais municipais."
         )
     if (
         not restrito
@@ -172,7 +213,11 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
             )
     if oficial and not restrito and "rcl" in keys and "rcl_tce" in p:
         rcl = st.selectbox("Fonte da RCL", ["TCE-SP", "Siconfi"])
-    rgf = oficial and not restrito and bool({"pessoal", "rgf"}.intersection(keys))
+    rgf = (
+        oficial
+        and (not restrito or referencias(p))
+        and bool({"pessoal", "rgf"}.intersection(keys))
+    )
     if rgf:
         a, b = st.columns(2)
         freq = a.selectbox(
@@ -181,7 +226,13 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
             format_func={"Q": "Quadrimestral", "S": "Semestral"}.get,
         )
         poder = b.selectbox(
-            "Poder", ["E", "L"], format_func={"E": "Executivo", "L": "Legislativo"}.get
+            "Poder",
+            ["L"]
+            if p.get("perfil") == "Câmara"
+            else ["E"]
+            if p.get("perfil") == "Prefeitura"
+            else ["E", "L"],
+            format_func={"E": "Executivo", "L": "Legislativo"}.get,
         )
         per = p["bimestre"] // (2 if freq == "Q" else 3)
         p = {**p, "freq": freq, "periodo": per}

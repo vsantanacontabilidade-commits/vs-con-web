@@ -36,6 +36,12 @@ class Menu(unittest.TestCase):
             at.selectbox[0].select("Sorocaba").run()
             self.assertEqual(at.selectbox(key="ambito_exec").value, "Câmara")
             self.assertEqual(at.selectbox[0].value, "Sorocaba")
+            self.assertNotIn(
+                "Despesa com Ensino", at.selectbox(key="tema_oficial").options
+            )
+            self.assertEqual(len(at.selectbox(key="tema_oficial").options), 13)
+            at.selectbox(key="ambito_exec").select("Prefeitura").run()
+            self.assertEqual(len(at.selectbox(key="tema_oficial").options), 21)
             self.assertNotIn("Impressão", at.sidebar.radio[0].options)
             self.assertNotIn("Painel", at.sidebar.radio[0].options)
             self.assertFalse(at.exception)
