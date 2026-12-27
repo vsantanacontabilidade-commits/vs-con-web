@@ -27,7 +27,7 @@ def numero(x):
 
 
 def periodo(p, k):
-    if k in ("rec", "des") and "inicio" in p and "local" not in p:
+    if k in ("rec", "des", "emendas") and "inicio" in p and "local" not in p:
         return f"Acumulado de {p['inicio']:02d}/{p['ano']} a {p['fim']:02d}/{p['ano']}"
     if "local" in p:
         if "inicio" in p["local"]:
@@ -109,8 +109,12 @@ def imprimir(p, k, rel):
         c.line(34, 42, w - 34, 42)
         c.setFont("Helvetica", 8)
         fonte = "Dados informados" if "Complemento" in nota else "STN / Siconfi"
+        if ref.startswith(("Lei 4.320", "Emendas impositivas")):
+            fonte = "Planilha de conferência importada"
         if ref.startswith("TCE-SP"):
-            fonte = "Portal da Transparência Municipal / TCE-SP"
+            fonte = "Portal da Transparência Municipal / TCE-SP" + (
+                " e Siconfi" if "RREO" in ref else ""
+            )
         if "local" in p:
             fonte = p["local"]["origem"] + (
                 " e STN / Siconfi"
@@ -189,6 +193,7 @@ def imprimir(p, k, rel):
                     rows,
                     colWidths=[w - 68 - n * size] + [size] * n,
                     repeatRows=1,
+                    splitInRow=1,
                     style=TableStyle(style),
                 )
             )

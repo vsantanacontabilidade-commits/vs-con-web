@@ -7,6 +7,8 @@ import pandas as pd
 from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
 
+import fontes_recurso as fr
+
 CAMPOS = (
     "Receita realizada líquida",
     "Despesa empenhada",
@@ -49,7 +51,7 @@ def manual(txt):
         ) from None
 
 
-def ler(data, municipio, ano, bim=None, *, competencia=None):
+def raiz(data):
     if len(data) > 20_000_000:
         raise ValueError("Limite de 20 MB por balancete.")
     try:
@@ -62,6 +64,43 @@ def ler(data, municipio, ano, bim=None, *, competencia=None):
         raise ValueError(
             "Selecione o balancete por conta contábil (BalanceteContabilGeral)."
         )
+
+    return root
+
+
+def identificacao(item):
+    def valor(tags):
+        valores = {
+            el.text.strip()
+            for el in item.findall("CodigoContabil/*")
+            if el.tag.lower() in tags and el.text and el.text.strip()
+        }
+        if len(valores) > 1:
+            raise ValueError("Mais de um código de fonte no mesmo movimento.")
+        return next(iter(valores), "")
+
+    return fr.validar(
+        valor(
+            (
+                "fonterecurso",
+                "fontederecurso",
+                "fonterecursos",
+                "fonterecursoctb",
+                "codigofonterecurso",
+            )
+        ),
+        valor(("fontestn", "fonterecursostn", "codigofontestn")),
+    )
+
+
+def fontes_xml(data):
+    return sorted(
+        {identificacao(item) for item in raiz(data).findall("MovimentoMensal")}
+    )
+
+
+def ler(data, municipio, ano, bim=None, *, competencia=None, fontes=None):
+    root = raiz(data)
 
     def campo(node, tag):
         if len(node.findall(tag)) != 1:
@@ -89,6 +128,11 @@ def ler(data, municipio, ano, bim=None, *, competencia=None):
     saldos = {}
     contas = []
     for item in root.findall("MovimentoMensal"):
+        fonte_item = identificacao(item)
+        if fontes is None and any(fonte_item):
+            raise ValueError("Selecione a fonte identificada no XML.")
+        if fontes is not None and fonte_item != fontes:
+            continue
         codigo = campo(item, "CodigoContabil/ContaContabil").replace(".", "")
         if not re.fullmatch(r"\d{9}", codigo):
             raise ValueError("Código contábil fora do padrão de nove posições.")
@@ -147,6 +191,7 @@ def ler(data, municipio, ano, bim=None, *, competencia=None):
         tipo=tipo,
         entidades=", ".join(entidades),
         origem="XML AUDESP",
+        fontes=fontes if fontes and any(fontes) else None,
         valores=[net, emp, liq, pago],
         contas=pd.DataFrame(
             contas, columns=["Entidade", "Conta", "Inicial (C − D)", "Final (C − D)"]
@@ -163,7 +208,10 @@ def recorte(x, saldos, inicio):
         v
         for v in saldos
         if v["mes"] == inicio - 1
-        and all(v.get(c) == x.get(c) for c in ("tipo", "origem", "entidades", "grupo"))
+        and all(
+            v.get(c) == x.get(c)
+            for c in ("tipo", "origem", "entidades", "grupo", "fontes")
+        )
     ]
     if len(anteriores) != 1:
         raise ValueError(
@@ -186,6 +234,8 @@ def com_mensal(x, saldos):
 
 def descricao(x):
     grupo = (" · " + x["grupo"]) if x.get("grupo") else ""
+    if x.get("fontes"):
+        grupo += " · " + fr.rotulo(x["fontes"])
     return f"{x['origem']} · {x['tipo']}{grupo} · mês {x['mes']:02d}" + (
         f" · entidade {x['entidades']}"
         if x.get("entidades") and len(x["entidades"]) < 22

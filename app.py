@@ -18,8 +18,11 @@ import acesso as auth
 import audesp
 import dados_abertos as abertos
 import fiscal as f
+import fontes_recurso as fr
+import historico
 import lote
 import mdf_pdf
+import orcamento
 import previa
 import resultados
 import tcesp
@@ -104,7 +107,7 @@ def formatar_tabela_tce(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def conjuntos(p):
-    with st.expander("TCE-SP • Bases abertas em CSV ou ZIP"):
+    with st.expander("TCE-SP • Importar CSV, Excel, JSON ou ZIP"):
         st.link_button("Abrir catálogo oficial", abertos.CATALOGO)
         st.caption(
             "Use dados com município, ano e mês. A importação preserva os meses já preenchidos. Para a base de despesas de todos os municípios, envie um recorte municipal com todos os registros dos meses desejados."
@@ -123,11 +126,21 @@ def conjuntos(p):
                 "O arquivo anual de todos os municípios ultrapassa o limite de envio de 75 MB. Use o recorte municipal ou consulte a API mensal."
             )
         arq = st.file_uploader(
-            "Arquivo municipal ou base em CSV ou ZIP",
-            type=["zip", "csv"],
+            "Movimentos municipais • uma aba, com município, ano e mês",
+            type=["zip", "csv", "xlsx", "json"],
             max_upload_size=75,
             key=f"base_{p['ibge']}_{p['ano']}_{p['bimestre']}_{tipo}",
         )
+        substituir = False
+        if tipo != "rcl":
+            st.caption(
+                "Para filtrar por fonte, inclua as colunas fonte_recurso e/ou fonte_stn com os códigos em cada linha."
+            )
+            if arq is not None:
+                substituir = st.checkbox(
+                    "Substituir os meses já carregados pelos dados deste arquivo completo",
+                    key="substituir_" + tipo,
+                )
         importar = arq is not None and st.button("Importar base selecionada")
         buscar = tipo != "despesas" and st.button(
             "Buscar RCL mensal no TCE-SP"
@@ -146,7 +159,9 @@ def conjuntos(p):
                             else f"receitas-{p['ano']}.zip"
                         )
                     )
-                    resultado = abertos.ler_base(data, tipo, p)
+                    resultado = abertos.ler_base(
+                        data, tipo, p, substituir=substituir and importar
+                    )
                 if tipo == "rcl":
                     p["rcl_tce"] = resultado
                     p["rcl_origem"] = (
@@ -157,8 +172,8 @@ def conjuntos(p):
                 else:
                     if importar:
                         for chave, msg in resultado["status"].items():
-                            if chave not in p["tcesp"].get(
-                                "partes", {}
+                            if (
+                                substituir or chave not in p["tcesp"].get("partes", {})
                             ) and msg.startswith("CSV"):
                                 resultado["status"][chave] = "Importado • " + msg
                     p["tcesp"] = resultado
@@ -501,20 +516,6 @@ def tela_login() -> None:
                 "Informe a senha atual. Se a esqueceu, procure o responsável pelo sistema."
             )
         with st.form("troca_publica" if troca else "form_login", clear_on_submit=True):
-            if not troca:
-                municipio_inicial = st.selectbox(
-                    "Município",
-                    list(MUNICIPIOS),
-                    index=None,
-                    placeholder="Usar o município do cadastro",
-                    key="municipio_login",
-                )
-                orgao_inicial = st.selectbox(
-                    "Órgão público",
-                    ABRANGENCIAS,
-                    key="orgao_login",
-                    help="Preferência para os relatórios de execução. Se houver mais de um órgão, escolha o nome após consultar.",
-                )
             u = st.text_input("Usuário")
             p = st.text_input(
                 "Senha atual" if troca else "Senha", type="password", max_chars=256
@@ -551,8 +552,6 @@ def tela_login() -> None:
                 else:
                     st.session_state.clear()
                     st.session_state.ticket = resultado
-                    st.session_state.grupo_ativo = orgao_inicial
-                    st.session_state.mun_inicial = municipio_inicial
                     st.rerun()
 
 
@@ -597,6 +596,25 @@ def entrada_execucao(p, ctx):
             max_upload_size=20,
             key="xml" + ctx,
         )
+        par = None
+        if arq:
+            try:
+                pares = audesp.fontes_xml(arq.getvalue())
+                if any(any(v) for v in pares):
+                    par = st.selectbox(
+                        "Fonte no XML",
+                        pares,
+                        format_func=lambda v: (
+                            fr.rotulo(v) or "Sem identificação de fonte"
+                        ),
+                    )
+                else:
+                    st.caption(
+                        "Este balancete não discrimina as fontes reconhecidas. Para filtrar, use um arquivo detalhado ou a inclusão manual."
+                    )
+            except ValueError as exc:
+                st.error(str(exc))
+                arq = None
         if arq and st.button("Validar e importar XML"):
             try:
                 x = audesp.ler(
@@ -604,6 +622,7 @@ def entrada_execucao(p, ctx):
                     MUNICIPIOS[p["mun_nome"]]["audesp"],
                     p["ano"],
                     competencia=p["mes"],
+                    fontes=par,
                 )
                 fontes[audesp.descricao(x)] = x
                 st.success("Balancete incluído. Confira as contas abaixo.")
@@ -626,12 +645,20 @@ def entrada_execucao(p, ctx):
             ent = st.text_input(
                 "Código da entidade • obrigatório exceto no consolidado", max_chars=10
             ).strip()
+            a, b = st.columns(2)
+            recurso = a.text_input(
+                "Fonte de recurso", placeholder="Código opcional", max_chars=18
+            ).strip()
+            stn = b.text_input(
+                "Fonte STN", placeholder="Código opcional", max_chars=18
+            ).strip()
             campos = [
                 st.text_input(c + " (R$)", placeholder="1.234,56", max_chars=26)
                 for c in audesp.CAMPOS
             ]
             if st.form_submit_button("Incluir valores acumulados"):
                 try:
+                    par = fr.validar(recurso, stn)
                     v = [audesp.manual(txt) for txt in campos]
                     if not any(a is not None for a in v):
                         raise ValueError("Preencha ao menos um saldo.")
@@ -649,6 +676,7 @@ def entrada_execucao(p, ctx):
                         tipo=tipo,
                         entidades=ent if tipo == "Isolado" else "",
                         origem="Manual",
+                        fontes=par if any(par) else None,
                         grupo=grupo_manual if tipo == "Isolado" else "",
                         valores=v,
                     )
@@ -691,6 +719,7 @@ def comparativo(p, x):
     of = None
     if (
         not p["df_rreo"].empty
+        and not x.get("fontes")
         and x["mes"] == p["bimestre"] * 2
         and x["tipo"] == "Consolidado"
     ):
@@ -808,6 +837,60 @@ def fontes(p, ctx):
     )
 
 
+def filtrar_fonte(p, k):
+    modo = st.selectbox(
+        "Filtrar por", ["Todas as fontes", *fr.CAMPOS], key="criterio_fonte"
+    )
+    if modo not in fr.CAMPOS:
+        return p
+    temas = k if isinstance(k, tuple) else (k,)
+    fontes = {}
+    for tema, tipo in (("rec", "receitas"), ("des", "despesas")):
+        if tema not in temas:
+            continue
+        df = tcesp.movimentos(p, tipo)
+        campo = fr.CAMPOS[modo]
+        codigos = fr.codigos(df, campo)
+        tabela = p.get("quadros", {}).get(tema)
+        if tabela is not None and p["inicio"] == 1:
+            if p.get("orgao"):
+                tabela = tabela[tabela["Órgão"] == p["orgao"]]
+            for valor in tabela[modo].unique():
+                if valor:
+                    fontes[valor] = valor
+        if not codigos.ne("").any() and tabela is None:
+            st.warning(
+                f"Sem {modo.lower()} identificada nas {tipo}. Importe os movimentos com a coluna {campo} ou use Inclusão manual."
+            )
+            continue
+        if campo not in df:
+            continue
+        for codigo, descricao in zip(codigos, df[campo]):
+            if codigo:
+                fontes.setdefault(codigo, str(descricao).strip())
+    tabela = p.get("quadros", {}).get("emendas")
+    if "emendas" in temas and tabela is not None:
+        for valor in tabela[modo].unique():
+            if valor:
+                fontes[valor] = valor
+    if not fontes:
+        st.info("Nenhum código disponível para o filtro selecionado.")
+        return None
+    codigo = st.selectbox(
+        modo,
+        sorted(fontes),
+        format_func=lambda v: (
+            fontes[v] if fontes[v].startswith(v) else f"{v} • {fontes[v]}"
+        ),
+        index=None,
+        placeholder="Escolha o código",
+        key=f"codigo_{modo}_{p.get('orgao', '')}_{p['ibge']}",
+    )
+    if not codigo:
+        return None
+    return {**p, "filtro_fonte": (modo, codigo), "locais": {}}
+
+
 def selecionar_relatorio(independente):
     st.subheader("Relatórios")
     opcoes = (
@@ -868,7 +951,9 @@ def visualizar(p, k, poder="E"):
                 opcoes = ["TCE-SP"]
             else:
                 opcoes.insert(0 if not p["tcesp"][tipo].empty else 1, "TCE-SP")
-        preferida = p.get("preferida")
+        if k in p.get("quadros", {}) and p.get("inicio") == 1:
+            opcoes.insert(0, "Planilha • Lei 4.320/64")
+        preferida = None if opcoes[0].startswith("Planilha") else p.get("preferida")
         escolha = st.selectbox(
             "Fonte da execução",
             opcoes,
@@ -917,6 +1002,8 @@ def visualizar(p, k, poder="E"):
             + ". Meses disponíveis, sem somar competências. Confira a entrega dos balancetes de todos os órgãos.",
             [("RCL mensal", p["rcl_tce"])],
         )
+    elif escolha == "Planilha • Lei 4.320/64" or k == "emendas":
+        r = orcamento.relatorio(p, k)
     elif escolha == "TCE-SP":
         r = tcesp.relatorio(p, k)
         if not r[2] and tcesp.compativel(p) and not p["df_rreo"].empty:
@@ -938,6 +1025,11 @@ def visualizar(p, k, poder="E"):
         r = f.relatorio(p, k, poder)
     ref, nota, blocos = r
     if not blocos:
+        if k == "emendas" or escolha == "Planilha • Lei 4.320/64":
+            st.info(
+                "Preencha o modelo em Lei 4.320/64 para a competência, o órgão e a fonte selecionados."
+            )
+            return
         if independente:
             st.warning(
                 "O balancete selecionado não contém os saldos necessários para este relatório."
@@ -965,6 +1057,10 @@ def visualizar(p, k, poder="E"):
             )
         return
     st.markdown(f"**{ref} · {periodo(p, k)}**")
+    if blocos and all(tab.iloc[:, 1:].fillna(0).eq(0).all().all() for _, tab in blocos):
+        st.warning(
+            "A fonte só retornou valores zerados ou ausentes. Confira o período e os arquivos antes de usar este relatório."
+        )
     if "Consulta parcial" in nota:
         st.warning(nota)
     else:
@@ -981,19 +1077,28 @@ def visualizar(p, k, poder="E"):
             else f"B{p['bimestre']}"
         )
         + (f"_M{x['mes']}_{x['origem'].split()[0]}_{x['tipo']}" if x else "")
+        + (
+            "_" + "_".join(p["filtro_fonte"]).replace(" ", "_")
+            if p.get("filtro_fonte")
+            else ""
+        )
         + ("_TCESP" if escolha == "TCE-SP" else "")
         + ("_" + abertos.normal(p["orgao"])[:65] if p.get("orgao") else "")
         + f"_{k}.pdf"
     )
     if k in ("rgf", "rreo") and anexo != "Todos os anexos disponíveis":
         nome = nome[:-4] + "_" + anexo.replace(" ", "_") + ".pdf"
-    original = None if x or escolha == "TCE-SP" else arquivo(p, k, poder)
+    original = (
+        None
+        if x or escolha in ("TCE-SP", "Planilha • Lei 4.320/64")
+        else arquivo(p, k, poder)
+    )
     formato = None
     if original:
         formato = st.selectbox(
             "Formato do PDF",
             ["Anexo completo • MDF 15", "Relatório individual"],
-            index=int(k in ("rec", "des")),
+            index=int(k in ("rec", "des", "educ", "saude", "fundeb", "pessoal")),
         )
     acao = acao_pdf()
     if formato and formato.startswith("Anexo"):
@@ -1225,20 +1330,10 @@ def main():
     else:
         a, b = st.columns([2, 1])
     if admin:
-        cidades = list(MUNICIPIOS)
-        nome = a.selectbox(
-            "Município",
-            cidades,
-            index=cidades.index(ss.mun_inicial)
-            if ss.get("mun_inicial") in cidades
-            else 0,
-        )
+        nome = a.selectbox("Município", list(MUNICIPIOS))
     else:
         nome = user["municipio_nome"]
         a.text_input("Município", nome, disabled=True)
-        if ss.get("mun_inicial") and ss.mun_inicial != nome:
-            st.info("A consulta está limitada ao município autorizado no seu cadastro.")
-            ss.mun_inicial = nome
         if MUNICIPIOS.get(nome, {}).get("ibge") != user["municipio_ibge"]:
             st.error("Vínculo municipal inválido.")
             return
@@ -1309,6 +1404,30 @@ def main():
                     except ValueError as exc:
                         del p["locais"][label]
                         st.warning(str(exc))
+        if any(x.get("fontes") for x in p["locais"].values()):
+            modo = st.selectbox(
+                "Filtrar por",
+                ["Todos os lançamentos", *fr.CAMPOS],
+                key="criterio_local",
+            )
+            if modo in fr.CAMPOS:
+                i = list(fr.CAMPOS).index(modo)
+                ops = sorted(
+                    {
+                        x["fontes"][i]
+                        for x in p["locais"].values()
+                        if x.get("fontes") and x["fontes"][i]
+                    }
+                )
+                if not ops:
+                    st.info("Não há lançamentos com essa classificação.")
+                    return
+                cod = st.selectbox(modo, ops, key="codigo_local_" + modo)
+                p["locais"] = {
+                    label: x
+                    for label, x in p["locais"].items()
+                    if x.get("fontes") and x["fontes"][i] == cod
+                }
         if p["locais"]:
             visualizar(p, k)
         return
@@ -1317,7 +1436,9 @@ def main():
         consulta_fiscal(nome, ibge, ano, k)
         return
     execucao = (
-        k in ("rec", "des") or isinstance(k, tuple) and bool(set(k) & {"rec", "des"})
+        k in ("rec", "des", "emendas")
+        or isinstance(k, tuple)
+        and bool(set(k) & {"rec", "des", "emendas"})
     )
     isolado = False
     if execucao:
@@ -1326,7 +1447,14 @@ def main():
             "Mês inicial", 1, 12, value=ss.get("de_mes", 1), step=1, key="de_exec"
         )
         fim = d.number_input(
-            "Mês final", 1, 12, value=ss.get("ate_mes", 10), step=1, key="ate_exec"
+            "Mês final",
+            1,
+            12,
+            value=ss.get(
+                "ate_mes", datetime.now().month if ano == datetime.now().year else 12
+            ),
+            step=1,
+            key="ate_exec",
         )
         grupo = e.selectbox(
             "Abrangência",
@@ -1336,6 +1464,11 @@ def main():
         )
         ss.grupo_ativo = grupo
         isolado = grupo != "Consolidado"
+        if (k == "emendas" or isinstance(k, tuple) and "emendas" in k) and inicio != 1:
+            st.warning(
+                "A planilha de emendas corresponde ao exercício desde janeiro. Selecione mês inicial 1 ou desmarque Emendas."
+            )
+            return
         if fim < inicio:
             st.error("O mês final deve ser igual ou posterior ao mês inicial.")
             return
@@ -1377,29 +1510,55 @@ def main():
         else "Consultar dados oficiais",
         type="primary",
     ):
-        with st.spinner("Consultando dados oficiais…"):
+        with st.spinner(
+            "Consultando 12 competências do TCE-SP e verificando as bases disponíveis…"
+        ):
             if "pack" in ss:
                 if compativel and not isolado:
                     f.consultar.clear(ibge, ano, bim, "", "B")
             with ThreadPoolExecutor(max_workers=1) as pool:
                 tarefa = pool.submit(
-                    tcesp.consultar, MUNICIPIOS[nome]["slug"], ano, fim, primeiro=inicio
+                    historico.buscar, MUNICIPIOS[nome]["slug"], nome, ano, fim
                 )
                 novo = carregar(
                     nome, ibge, ano, bim, freq, per, compativel and not isolado
                 )
-                novo["tcesp"] = tarefa.result()
+                if not isolado and novo["df_rreo"].empty and inicio == 1:
+                    for ref_bim in range(bim - 1, max(0, bim - 3), -1):
+                        try:
+                            dados_ref = f.consultar(ibge, ano, ref_bim, "", "B")
+                        except (
+                            requests.RequestException,
+                            ValueError,
+                            TypeError,
+                            KeyError,
+                        ):
+                            break
+                        if not dados_ref.empty:
+                            novo["referencia_anterior"] = (ref_bim, dados_ref)
+                            break
+                if (
+                    not tarefa.done()
+                    and not isolado
+                    and ss.get("criterio_fonte", "Todas as fontes") == "Todas as fontes"
+                ):
+                    with st.empty().container():
+                        historico.resumo({**novo, "inicio": inicio, "fim": fim})
+                novo["tcesp"], novo["anterior"], novo["falhas_csv"] = tarefa.result()
                 novo["consultado"] = True
             anterior = ss.get("pack", {}).get("tcesp", {})
             partes = novo["tcesp"]["partes"]
             status = novo["tcesp"]["status"]
             for chave, df in anterior.get("partes", {}).items():
                 msg = anterior["status"].get(chave, "")
-                if chave not in partes and msg.startswith(("Importado", "CSV")):
+                if msg.startswith("Importado") or (
+                    chave not in partes and msg.startswith("CSV")
+                ):
                     partes[chave] = df
                     status[chave] = msg
             novo["tcesp"] = tcesp.montar(partes, status, fim)
             for key in (
+                "quadros",
                 "rcl_tce",
                 "rcl_origem",
                 "anexos",
@@ -1434,6 +1593,16 @@ def main():
         if not isolado:
             st.warning(msg)
     resultado = st.container()
+    if execucao and inicio == 1:
+        orcamento.entrada(p)
+    if p.get("consultado"):
+        with st.expander("TCE-SP • 12 competências consultadas"):
+            st.dataframe(historico.cobertura(p), hide_index=True)
+            st.caption(
+                "A janela móvel inclui o mês final e os 11 anteriores. Os valores orçamentários do relatório respeitam o período escolhido."
+            )
+            for aviso in p.get("falhas_csv", []):
+                st.caption(aviso)
     with st.expander(
         "Importar e exportar dados", on_change="rerun", key="ferramentas_" + ctx
     ) as ferramentas:
@@ -1444,6 +1613,15 @@ def main():
     if isolado:
         filtro = grupo if grupo in tcesp.CATEGORIAS else None
         orgaos = tcesp.orgaos(p, filtro)
+        orgaos = sorted(
+            set(orgaos)
+            | {
+                o
+                for tabela in p.get("quadros", {}).values()
+                for o in tabela["Órgão"]
+                if not filtro or tcesp.categoria(o) == filtro
+            }
+        )
         if filtro:
             resultado.caption(
                 "Agrupamento sugerido pelo nome publicado. Para pesquisar em todos os órgãos, use Isolado por nome."
@@ -1481,11 +1659,30 @@ def main():
             (isinstance(k, tuple) and bool(k) and set(k) <= {"rgf", "pessoal"})
             or p.get("consultado")
             or p["locais"]
+            or p.get("quadros")
             or p["anexos"]
             or p.get("rcl_tce") is not None
             or p["tcesp"].get("partes")
         ):
-            visualizar(p, k)
+            consulta = filtrar_fonte(p, k) if execucao else p
+            if consulta is not None:
+                if p.get("consultado") and (
+                    isinstance(k, tuple) or p.get("referencia_anterior") is not None
+                ):
+                    historico.resumo(consulta)
+                visualizar(consulta, k)
+                if p.get("consultado") and execucao:
+                    with st.expander("Movimentos mensais • 12 competências"):
+                        tab = historico.movimentos(consulta)
+                        if len(tab.columns) > 1:
+                            st.dataframe(tab, hide_index=True)
+                            st.caption(
+                                "Movimentos recebidos do TCE-SP ou importados. Traço indica ausência de registro. Não some estágios diferentes da despesa."
+                            )
+                        else:
+                            st.info(
+                                "Sem movimentos mensais disponíveis para esta seleção."
+                            )
         else:
             st.info(
                 "Consulte os dados oficiais ou escolha outra origem de dados para gerar o relatório."

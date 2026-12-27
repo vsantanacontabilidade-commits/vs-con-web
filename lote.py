@@ -11,6 +11,7 @@ import streamlit as st
 import audesp
 import dados_abertos
 import fiscal
+import orcamento
 import previa
 import tcesp
 from impressao import imprimir
@@ -65,7 +66,7 @@ def gerar(
     if restrito:
         fonte = "TCE-SP"
     for k in keys:
-        if restrito and k not in ("rec", "des"):
+        if restrito and k not in ("rec", "des", "emendas"):
             faltantes.append(k)
             continue
         dados = p
@@ -74,6 +75,10 @@ def gerar(
         elif p.get("independente"):
             dados = {**p, "local": local}
             r = audesp.quadro(local, p["ano"], k)
+        elif k == "emendas" or (
+            k in ("rec", "des") and k in p.get("quadros", {}) and p.get("inicio") == 1
+        ):
+            r = orcamento.relatorio(p, k)
         elif k == "aud":
             if not local:
                 faltantes.append(k)
@@ -82,6 +87,12 @@ def gerar(
             r = comparar(p, local)
         elif k in ("rec", "des") and fonte == "TCE-SP":
             r = tcesp.relatorio(p, k)
+            if not r[2] and not restrito and not p["df_rreo"].empty:
+                r = fiscal.relatorio(p, k, poder)
+                if r[2]:
+                    avisos.append(
+                        f"{fiscal.REL[k]} • sem registros no TCE-SP. Quadro do Siconfi identificado no PDF."
+                    )
             if "parcial" in r[1].lower():
                 avisos.append(f"{fiscal.REL[k]} • {r[1]}")
         elif k == "rcl" and rcl == "TCE-SP":
@@ -111,7 +122,7 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
     if restrito:
         fonte = "TCE-SP"
         st.info(
-            "Para órgão isolado ou intervalo fora do fechamento bimestral desde janeiro, o PDF inclui somente a execução da receita e da despesa do TCE-SP."
+            "Para filtro de fonte, órgão isolado ou intervalo fora do fechamento bimestral desde janeiro, o PDF inclui somente a execução e as emendas compatíveis."
         )
     if (
         not restrito
@@ -131,7 +142,15 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
     if not oficial and comunidade is None and not local:
         st.info("Inclua os dados do mês em Relatórios antes de gerar o PDF.")
         return
-    if oficial and not restrito and {"rec", "des"}.intersection(keys):
+    if oficial and p.get("quadros") and p.get("inicio") == 1:
+        st.info(
+            "Os quadros importados têm prioridade no lote. A origem abaixo se aplica apenas aos demais quadros de execução."
+        )
+    if (
+        oficial
+        and not restrito
+        and {"rec", "des"}.intersection(keys) - set(p.get("quadros", {}))
+    ):
         opcoes = ["Siconfi", "TCE-SP"]
         preferida = p.get("preferida")
         idx = int(
@@ -235,6 +254,8 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
             periodo += "_Isolado_" + dados_abertos.normal(p["orgao"])[:60]
     elif local:
         periodo = f"M{local.get('inicio', 1):02d}_M{local['mes']:02d}_{local['tipo']}"
+    if p.get("filtro_fonte"):
+        periodo += "_" + "_".join(p["filtro_fonte"]).replace(" ", "_")
     nome = f"VS_{p['ibge']}_{p['ano']}_{periodo}_Quadros.pdf"
     previa.exibir(data, nome, "Visualizar", imprimir_agora=direto and not ausentes)
     if direto and ausentes:

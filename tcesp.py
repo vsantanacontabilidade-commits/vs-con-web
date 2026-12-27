@@ -2,7 +2,6 @@
 
 import json
 import re
-import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal, InvalidOperation
@@ -11,6 +10,8 @@ import pandas as pd
 import requests
 from defusedxml import ElementTree as ET
 from defusedxml.common import DefusedXmlException
+
+import fontes_recurso as fr
 
 BASE = "https://transparencia.tce.sp.gov.br"
 TIPOS = {"receitas": "vl_arrecadacao", "despesas": "vl_despesa"}
@@ -83,6 +84,7 @@ def decodificar(data, tipo, ano, mes):
     aceitos = {str(mes), f"{mes:02d}", MESES[mes - 1], MESES[mes - 1].replace("ç", "c")}
     if not df.mes.astype(str).str.strip().str.lower().isin(aceitos).all():
         raise ValueError
+    fr.normalizar(df)
     df["competencia"] = f"{mes:02d}/{ano}"
     df["centavos"] = df[campo].map(centavos)
     return df
@@ -94,7 +96,7 @@ def mensal(slug, ano, mes, tipo):
         try:
             r = requests.get(
                 f"{host}/api/{formato}/{tipo}/{slug}/{ano}/{mes}",
-                timeout=(4, 12),
+                timeout=(3, 9),
                 headers={"Accept": "application/json, application/xml, text/xml, */*"},
             )
             if r.status_code == 429:
@@ -104,7 +106,8 @@ def mensal(slug, ano, mes, tipo):
                 continue
             df = decodificar(r.content, tipo, ano, mes)
             if df.empty:
-                return None, "Sem lançamentos publicados"
+                erros.append("Sem lançamentos publicados")
+                continue
             return df, f"{len(df):,} registros".replace(",", ".")
         except requests.Timeout:
             erros.append("Tempo esgotado")
@@ -131,7 +134,12 @@ def intervalo(p):
 
 def compativel(p):
     meses = intervalo(p)
-    return meses.start == 1 and meses[-1] % 2 == 0 and not p.get("orgao")
+    return (
+        meses.start == 1
+        and meses[-1] % 2 == 0
+        and not p.get("orgao")
+        and not p.get("filtro_fonte")
+    )
 
 
 def consultar(slug, ano, fim, anterior=None, *, primeiro=1):
@@ -142,7 +150,6 @@ def consultar(slug, ano, fim, anterior=None, *, primeiro=1):
     status = dict((anterior or {}).get("status", {}))
     partes = {k: v for k, v in partes.items() if primeiro <= k[0] <= fim}
     status = {k: v for k, v in status.items() if primeiro <= k[0] <= fim}
-    inicio = time.monotonic()
     # Intercale o início e o fim do período para não concentrar a primeira
     # tentativa nos dois meses mais recentes, que podem ainda não estar publicados.
     meses = sorted(range(primeiro, fim + 1), key=lambda m: min(m - primeiro, fim - m))
@@ -159,16 +166,7 @@ def consultar(slug, ano, fim, anterior=None, *, primeiro=1):
                 status[j] = msg
                 if df is not None:
                     partes[j] = df
-            if (
-                time.monotonic() - inicio > 45
-                or any("Limite de consultas" in status[j] for j in lote)
-                or all(
-                    status[j].startswith(
-                        ("HTTP 5", "Tempo esgotado", "Falha de conexão")
-                    )
-                    for j in lote
-                )
-            ):
+            if any("Limite de consultas" in status[j] for j in lote):
                 for j in jobs[i + len(lote) :]:
                     status[j] = "Pendente de nova tentativa"
                 break
@@ -245,8 +243,17 @@ def movimentos(p, tipo):
 def relatorio(p, k):
     tipo = "receitas" if k == "rec" else "despesas"
     df = movimentos(p, tipo)
+    filtro = p.get("filtro_fonte")
+    sem_codigo = 0
+    if filtro:
+        nome, codigo = filtro
+        codigos = fr.codigos(df, fr.CAMPOS[nome])
+        sem_codigo = int(codigos.eq("").sum())
+        df = df.loc[codigos.eq(codigo)]
     isolado = p.get("orgao")
     ref = "TCE-SP • " + ("Isolado" if isolado else "Consolidado municipal")
+    if filtro:
+        ref += f" • {nome} {codigo}"
     if df.empty:
         return ref, "Sem lançamentos disponíveis para esta seleção.", []
     meses = intervalo(p)
@@ -260,6 +267,8 @@ def relatorio(p, k):
         else "Soma dos órgãos com registros publicados. "
     )
     nota += f"{len(disponiveis)} de {len(meses)} meses com registros. "
+    if sem_codigo:
+        nota += f"Consulta parcial. {sem_codigo} registros sem código de {nome.lower()} foram excluídos. "
     if ausentes:
         nota += "Consulta parcial. Sem registros em " + ", ".join(ausentes) + ". "
     status = [
@@ -271,7 +280,7 @@ def relatorio(p, k):
         nota += "Inclui arquivos importados pelo usuário. "
     if any("CSV" in v for v in status):
         nota += "Inclui base CSV. "
-    total = "Acumulado parcial" if ausentes else "Acumulado do período"
+    total = "Acumulado parcial" if ausentes or sem_codigo else "Acumulado do período"
 
     fim = f"{meses[-1]:02d}/{p['ano']}"
     mensal = df.loc[df.competencia.eq(fim)]
@@ -326,4 +335,35 @@ def relatorio(p, k):
         if not isolado:
             por_orgao = grupo(["orgao", "evento"])
             blocos.append(("Despesa por órgão e evento", por_orgao))
+    from conferencia import numero
+
+    if k == "rec":
+        nota += f" A arrecadação dos meses recebidos soma R$ {numero(df.centavos.sum() / 100)}."
+        if (
+            not mensal.empty
+            and not ausentes
+            and not sem_codigo
+            and len(meses) > 1
+            and df.centavos.sum() > 0
+        ):
+            nota += f" O mês final representa {numero(mensal.centavos.sum() * 100 / df.centavos.sum())}% do acumulado."
+    else:
+        pagos = df[
+            df.evento.str.strip().str.lower().isin(["pago", "valor pago", "pagamento"])
+        ]
+        if not pagos.empty:
+            nota += f" Pagamentos registrados no período somam R$ {numero(pagos.centavos.sum() / 100)}."
+    if "df_rreo" in p:
+        extras = []
+        if compativel(p):
+            import fiscal
+
+            extras, texto = fiscal.totais_execucao(p, k)
+            nota += texto
+        if extras:
+            ref += " • RREO para conferência"
+            nota += " O acumulado do RREO é independente dos movimentos do TCE-SP. Não some as duas bases."
+            blocos = extras + blocos
+        else:
+            nota += " O movimento não comprova as dotações ou previsões. Use a planilha da Lei 4.320/64 para completar o quadro."
     return ref, nota, blocos

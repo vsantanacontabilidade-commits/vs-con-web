@@ -1,6 +1,7 @@
 """Acesso a indicadores de referência e a recortes CSV do Portal Municipal."""
 
 import io
+import json
 import re
 import unicodedata
 from zipfile import ZipFile, is_zipfile
@@ -9,6 +10,7 @@ import pandas as pd
 import requests
 import streamlit as st
 
+import fontes_recurso as fr
 import tcesp
 
 PORTAL = "https://transparenciasp.com.br/portal/"
@@ -87,6 +89,42 @@ def baixar(nome):
     return buf.getvalue()
 
 
+def converter_arquivo(data):
+    if len(data) > 75_000_000:
+        raise ValueError("Envie um recorte menor.")
+    if is_zipfile(io.BytesIO(data)):
+        with ZipFile(io.BytesIO(data)) as z:
+            if "xl/workbook.xml" not in z.namelist():
+                return data
+            if sum(x.file_size for x in z.infolist()) > 100_000_000:
+                raise ValueError("Planilha muito grande.")
+        with pd.ExcelFile(io.BytesIO(data), engine="openpyxl") as book:
+            if len(book.sheet_names) != 1:
+                raise ValueError("Use um arquivo com uma única aba de movimentos.")
+            df = book.parse(dtype=str, keep_default_na=False)
+    elif data.lstrip().startswith((b"{", b"[")):
+        obj = json.loads(data)
+        if isinstance(obj, dict):
+            obj = next(
+                (
+                    obj[k]
+                    for k in ("items", "data", "dados", "receitas", "despesas")
+                    if k in obj
+                ),
+                None,
+            )
+        if (
+            not isinstance(obj, list)
+            or not obj
+            or not all(isinstance(x, dict) for x in obj)
+        ):
+            raise ValueError("JSON sem lista de movimentos.")
+        df = pd.DataFrame(obj)
+    else:
+        return data
+    return df.to_csv(index=False, sep=";").encode()
+
+
 def abrir(data):
     arq = io.BytesIO(data)
     if is_zipfile(arq):
@@ -105,7 +143,7 @@ def abrir(data):
         yield arq
 
 
-def ler_base(data, tipo, p):
+def ler_base(data, tipo, p, *, substituir=False):
     aliases = {
         "municipio": [
             "municipio",
@@ -154,7 +192,7 @@ def ler_base(data, tipo, p):
             "vlrclmensal",
             "receitacorrenteliquida",
         ],
-        "ds_fonte_recurso": ["dsfonterecurso", "fonterecurso"],
+        **fr.ALIAS,
         "ds_alinea": ["dsalinea", "alinea"],
     }
     converter = {v: k for k, vs in aliases.items() for v in vs}
@@ -167,7 +205,7 @@ def ler_base(data, tipo, p):
             req.add("evento")
     partes = []
     n = 0
-    for stream in abrir(data):
+    for stream in abrir(converter_arquivo(data)):
         amostra = stream.read(65536)
         stream.seek(0)
         try:
@@ -225,7 +263,7 @@ def ler_base(data, tipo, p):
     bases = dict(t.get("partes", {}))
     status = dict(t.get("status", {}))
     for m, g in df.groupby("mes"):
-        if (m, tipo) in bases:
+        if (m, tipo) in bases and not substituir:
             continue
         if g.orgao.str.strip().eq("").any() or (
             tipo == "despesas" and g.evento.str.strip().eq("").any()
@@ -236,6 +274,6 @@ def ler_base(data, tipo, p):
         )
         bases[m, tipo] = trecho
         status[m, tipo] = f"CSV • {len(trecho)} registros"
-    if len(bases) == len(t.get("partes", {})):
+    if not substituir and len(bases) == len(t.get("partes", {})):
         raise ValueError("As competências importadas já estão preenchidas.")
     return tcesp.montar(bases, status, tcesp.intervalo(p)[-1])

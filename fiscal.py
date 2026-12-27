@@ -6,11 +6,13 @@ import pandas as pd
 import requests
 import streamlit as st
 
+import conferencia as conf
 from complementos import quadros
 
 REL = {
     "rec": "Execução da Receita",
     "des": "Execução da Despesa",
+    "emendas": "Emendas impositivas • Rastreabilidade",
     "pri": "Resultado Primário",
     "nom": "Resultado Nominal",
     "prec": "Receita Projetada",
@@ -146,6 +148,10 @@ def proj(x, b):
 
 
 def relatorio(p, k, poder="E"):
+    if k == "emendas":
+        import orcamento
+
+        return orcamento.relatorio(p, k)
     b = p["bimestre"]
     d = p["df_rreo"]
     if k in ("rreo", "rgf"):
@@ -192,7 +198,11 @@ def relatorio(p, k, poder="E"):
         )
         base = a[mask if receita else ~mask]
         if k in ("rec", "des"):
-            base = base[base.coluna.str.contains("ATÉ O BIMESTRE", case=False)].copy()
+            base = base[
+                base.coluna.str.contains(
+                    "ATÉ O BIMESTRE|^PREVISÃO|^DOTAÇÃO", case=False
+                )
+            ].copy()
             base["coluna"] = base.coluna.str.replace(
                 r"(?i)ATÉ O BIMESTRE.*",
                 "ACUMULADO (R$)" if receita else "ACUMULADAS (R$)",
@@ -200,6 +210,16 @@ def relatorio(p, k, poder="E"):
             )
             ref = "Siconfi • Consolidado municipal • RREO, Anexo 1"
             nota += " O RREO informa o acumulado. Para ver também o mês, consulte o TCE-SP ou use saldos mensais do XML AUDESP ou da inclusão manual."
+            orcado = cel(
+                a,
+                "TotalReceitas" if receita else "TotalDespesas",
+                r"PREVISÃO ATUALIZADA.*" if receita else r"DOTAÇÃO ATUALIZADA.*",
+            )
+            taxa = conf.percentual(rec if receita else des, orcado)
+            if taxa is not None:
+                nota += (
+                    f" Execução de {conf.numero(taxa)}% sobre o orçamento atualizado."
+                )
         t = tabela(base)
         if not t.empty and k.startswith("p"):
             ref = "Estudo gerencial • Base no RREO, Anexo 1"
@@ -323,8 +343,15 @@ def relatorio(p, k, poder="E"):
         if v:
             blocos = quadros(k, v, b)
             nota = "Complemento informado pelo usuário conforme o MDF 15. Somente linhas preenchidas."
+            resumo, comentario = conf.aplicacao(k, v, b)
+            blocos = resumo + blocos
+            nota += comentario
             if k == "eti":
                 nota += " Linha 15.2 • 4% da linha 6. Na ausência do indicador, usa a linha 12.2 liquidada (empenhada no encerramento), menos RPNP sem caixa."
+        if not blocos and k != "eti":
+            oficial = anexo(d, n)
+            if not oficial.empty:
+                add("Detalhamento publicado", tabela(oficial))
         if not blocos:
             f = anexo(d, 14)
             termo = {
@@ -339,10 +366,22 @@ def relatorio(p, k, poder="E"):
             )
             ref = "RREO • Anexo 14 • Demonstrativo simplificado"
             nota = f"Síntese publicada. Para o detalhamento do Anexo {n}, use Relatórios → Importar e exportar dados."
+            if blocos:
+                t = blocos[0][1]
+                pct = next((c for c in t if c.lower().startswith("% aplicado")), None)
+                minimo = next((c for c in t if c.lower().startswith("% mínimo")), None)
+                if not pct or t[pct].isna().any():
+                    nota += " Percentual aplicado indisponível em uma ou mais linhas. O mínimo exigido não informa quanto foi aplicado."
+                if pct and minimo:
+                    for _, linha in t.dropna(subset=[pct, minimo]).iterrows():
+                        nota += f" {linha.iloc[0]} • {conf.numero(linha[pct])}% aplicados, referência de {conf.numero(linha[minimo])}%."
     elif k == "pessoal":
         ref = "RGF • Anexo 1 • " + ("Executivo" if poder == "E" else "Legislativo")
         f = anexo(p["df_rgf_" + poder.lower()], 1)
         legal = f.coluna.str.contains("^Valor$|% sobre", case=False)
+        resumo, comentario = conf.pessoal(f, poder, cel)
+        blocos.extend(resumo)
+        nota += comentario
         add("Apuração do cumprimento do limite legal", tabela(f[legal]))
         add("Despesas executadas • últimos 12 meses", tabela(f[~legal]))
     else:
@@ -352,6 +391,9 @@ def relatorio(p, k, poder="E"):
         if k == "rp":
             dados["cod_conta"] = "RP"
         add(REL[k], tabela(dados))
+    if k in ("rec", "des") and blocos:
+        extras, _ = totais_execucao(p, k)
+        blocos = extras + blocos
     return ref, nota, blocos
 
 
@@ -377,3 +419,46 @@ def demonstrativo(df, selecionado, poder):
         "Dados declarados disponíveis na consulta. Traço indica valor ausente. Os anexos não retornados pelo Siconfi não integram esta cópia.",
         partes,
     )
+
+
+def totais_execucao(p, k):
+    a = anexo(p["df_rreo"], 1)
+    rec, emp, pago = conta(a)
+    if k == "rec":
+        valores = [
+            cel(a, "TotalReceitas", "PREVISÃO INICIAL.*"),
+            cel(a, "TotalReceitas", "PREVISÃO ATUALIZADA.*"),
+            rec,
+        ]
+        colunas = ["Previsão inicial", "Previsão atualizada", "Arrecadado acumulado"]
+    else:
+        valores = [
+            cel(a, "TotalDespesas", "DOTAÇÃO INICIAL.*"),
+            cel(a, "TotalDespesas", "DOTAÇÃO ATUALIZADA.*"),
+            emp,
+            liquidada(a),
+            pago,
+        ]
+        colunas = [
+            "Dotação fixada",
+            "Dotação atualizada",
+            "Empenhado acumulado",
+            "Liquidado acumulado",
+            "Pago acumulado",
+        ]
+    if not any(x is not None for x in valores):
+        return [], ""
+    pct = conf.percentual(valores[2], valores[1])
+    texto = (
+        f" Execução de {conf.numero(pct)}% do orçamento atualizado no Siconfi."
+        if pct is not None
+        else ""
+    )
+    if None in valores:
+        texto += " Faltam campos obrigatórios. Complete o modelo da Lei 4.320/64."
+    return [
+        (
+            "Siconfi • RREO, Anexo 1 • Consolidado do exercício",
+            pd.DataFrame([["Total", *valores]], columns=["Especificação", *colunas]),
+        )
+    ], texto
