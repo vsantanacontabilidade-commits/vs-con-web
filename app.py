@@ -19,6 +19,7 @@ import cenarios
 import coleta
 import dados_abertos as abertos
 import fiscal as f
+import gerencial
 import fontes_recurso as fr
 import historico
 import lote
@@ -1457,6 +1458,18 @@ def main():
         if p["locais"]:
             visualizar(p, k)
         return
+    if not arquivos:
+        modo = st.radio(
+            "Formato do relatório",
+            ["Gerencial do Executivo", "Relatórios detalhados"],
+            horizontal=True,
+            key="visao_oficial",
+        )
+        if modo == "Gerencial do Executivo":
+            if "busca_portal" in ss:
+                coleta.interromper()
+            gerencial.tela(nome, ibge, ano)
+            return
     grupo = st.selectbox(
         "Abrangência",
         ABRANGENCIAS,
