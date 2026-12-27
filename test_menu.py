@@ -36,7 +36,7 @@ class Menu(unittest.TestCase):
                 at.radio(key="visao_oficial").value, "Gerencial do Executivo"
             )
             self.assertFalse(at.expander)
-            at.radio(key="visao_oficial").set_value("Relatórios detalhados").run()
+            self.assertIn("Câmara", at.selectbox(key="ambito_exec").options)
             at.selectbox(key="ambito_exec").select("Câmara")
             at.selectbox[0].select("Sorocaba").run()
             self.assertEqual(at.selectbox(key="ambito_exec").value, "Câmara")

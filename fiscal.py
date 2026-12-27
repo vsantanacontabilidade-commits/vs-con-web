@@ -375,6 +375,29 @@ def relatorio(p, k, poder="E"):
                 if pct and minimo:
                     for _, linha in t.dropna(subset=[pct, minimo]).iterrows():
                         nota += f" {linha.iloc[0]} • {conf.numero(linha[pct])}% aplicados, referência de {conf.numero(linha[minimo])}%."
+        if p.get("rubricas") and not p.get("orgao"):
+            import apuracao
+
+            calculos = apuracao.calcular(p["rubricas"], p["ano"])
+            indices = {"educ": [0], "fundeb": [1, 3], "saude": [2], "eti": [4]}[k]
+            extras = []
+            for i in indices:
+                if i >= len(calculos):
+                    continue
+                titulo = list(calculos)[i]
+                base, valor, pct, piso = calculos[titulo]
+                if pct is None:
+                    continue
+                res, txt = conf.comparar(titulo, base, valor, piso)
+                extras.extend(res)
+                nota += txt
+            if extras:
+                ref = "Rubricas municipais • " + REL[k]
+                nota = (
+                    "Complemento calculado sobre rubricas municipais. Confira divergências com os valores publicados. "
+                    + nota
+                )
+                blocos = extras + blocos
     elif k == "pessoal":
         ref = "RGF • Anexo 1 • " + ("Executivo" if poder == "E" else "Legislativo")
         f = anexo(p["df_rgf_" + poder.lower()], 1)

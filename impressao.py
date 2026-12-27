@@ -94,7 +94,11 @@ def imprimir(p, k, rel):
             w - 34, h - 28, p["mun_nome"] + " - SP   |   IBGE " + p["ibge"]
         )
         c.setFont("Helvetica-Bold", 17)
-        c.drawString(122, h - 54, titulo_relatorio)
+        c.drawString(
+            122,
+            h - 54,
+            "Execução por órgão" if p.get("resumo_orgao") else titulo_relatorio,
+        )
         c.setFont("Helvetica", 10)
         c.drawRightString(w - 34, h - 53, periodo(p, k))
         cabecalho = ref
@@ -113,6 +117,10 @@ def imprimir(p, k, rel):
         c.line(34, 42, w - 34, 42)
         c.setFont("Helvetica", 8)
         fonte = "Dados informados" if "Complemento" in nota else "STN / Siconfi"
+        if p.get("resumo_orgao"):
+            fonte = "Movimentos do órgão • TCE-SP ou dados importados"
+        if ref.startswith("Arquivo importado"):
+            fonte = "Arquivo importado"
         if ref.startswith("Simulação"):
             fonte = "Premissas indicadas no quadro"
         if ref.startswith(("Lei 4.320", "Emendas impositivas")):

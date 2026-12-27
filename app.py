@@ -948,6 +948,42 @@ def selecionar_relatorio(independente):
     return k
 
 
+def resumo_orgao(p):
+    from impressao import imprimir
+
+    blocos = []
+    notas = []
+    for k in ("rec", "des"):
+        if p["inicio"] == 1 and k in p.get("quadros", {}):
+            _, nota, tabelas = orcamento.relatorio(p, k)
+            if tabelas:
+                blocos.append((f.REL[k], tabelas[-1][1].tail(1)))
+        else:
+            _, nota, tabelas = tcesp.relatorio(p, k)
+            if tabelas:
+                blocos.append((f.REL[k], tabelas[0][1]))
+        notas.append(f.REL[k] + " • " + nota)
+    if not blocos:
+        st.info("Ainda não há movimentos do órgão selecionado.")
+        return
+    ref = "Órgão • " + p["orgao"]
+    if p.get("filtro_fonte"):
+        ref += " • " + " ".join(p["filtro_fonte"])
+    st.subheader(ref)
+    for titulo, df in blocos:
+        st.write(titulo)
+        st.table(
+            df.style.format({c: numero for c in df.columns[1:]}, na_rep="—"),
+            hide_index=True,
+        )
+    for nota in notas:
+        st.caption(nota)
+    dados = imprimir({**p, "resumo_orgao": True}, "rec", (ref, " ".join(notas), blocos))
+    previa.exibir(
+        dados, f"VS_Orgao_{p['ibge']}_{p['ano']}_{p['fim']:02d}.pdf", "Consulta"
+    )
+
+
 def visualizar(p, k, poder="E"):
     independente = p.get("independente", False)
     if isinstance(k, tuple):
@@ -1458,7 +1494,14 @@ def main():
         if p["locais"]:
             visualizar(p, k)
         return
-    if not arquivos:
+    grupo = st.selectbox(
+        "Abrangência • órgão público",
+        ABRANGENCIAS,
+        index=ABRANGENCIAS.index(ss.get("grupo_ativo", "Consolidado")),
+        key="ambito_exec",
+    )
+    ss.grupo_ativo = grupo
+    if not arquivos and grupo == "Consolidado":
         modo = st.radio(
             "Formato do relatório",
             ["Gerencial do Executivo", "Relatórios detalhados"],
@@ -1466,18 +1509,20 @@ def main():
             key="visao_oficial",
         )
         if modo == "Gerencial do Executivo":
-            if "busca_portal" in ss:
-                coleta.interromper()
             gerencial.tela(nome, ibge, ano)
             return
-    grupo = st.selectbox(
-        "Abrangência",
-        ABRANGENCIAS,
-        index=ABRANGENCIAS.index(ss.get("grupo_ativo", "Consolidado")),
-        key="ambito_exec",
+    if grupo != "Consolidado":
+        st.caption(
+            "O órgão é identificado pelo nome nos movimentos recebidos. Os demonstrativos do município ou do Poder são identificados separadamente."
+        )
+    curto = grupo != "Consolidado" and st.toggle(
+        "Resumo de receita e despesa por órgão", key="curto_" + grupo
     )
-    ss.grupo_ativo = grupo
-    k = selecionar_relatorio(False)
+    k = ("rec", "des") if curto else selecionar_relatorio(False)
+    if grupo != "Consolidado" and k in ("rec", "des"):
+        st.caption(
+            "Para importar movimentos, use Importar ou digitar dados. A execução isolada não recebe valores do consolidado."
+        )
     if (
         grupo != "Consolidado"
         and not isinstance(k, tuple)
@@ -1626,6 +1671,20 @@ def main():
         ss.pack = carregar(nome, ibge, ano, bim, freq, per, False)
     p = ss.pack
     p.update(inicio=inicio, fim=fim, perfil=grupo)
+    p.pop("rubricas", None)
+    base_gerencial = ss.get("base_gerencial")
+    if (
+        base_gerencial
+        and base_gerencial[:3] == (ibge, ano, bim)
+        and compativel
+        and grupo == "Consolidado"
+    ):
+        p["rubricas"] = base_gerencial[3]
+    if (
+        grupo not in ("Prefeitura", "Consolidado")
+        and p.get("preferida") == "Siconfi • RREO"
+    ):
+        p.pop("preferida", None)
     if "busca_portal" in ss:
         coleta.acompanhar()
     if ss.get("aviso_importacao"):
@@ -1753,7 +1812,10 @@ def main():
                     isinstance(k, tuple) or p.get("referencia_anterior") is not None
                 ):
                     historico.resumo(consulta)
-                visualizar(consulta, k)
+                if curto:
+                    resumo_orgao(consulta)
+                else:
+                    visualizar(consulta, k)
                 if p.get("consultado") and execucao:
                     with st.expander("Movimentos mensais • 12 competências"):
                         tab = historico.movimentos(consulta)

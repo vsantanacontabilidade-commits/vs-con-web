@@ -115,3 +115,11 @@ Em Relatórios → Consultas oficiais, selecione o município e o fechamento des
 As duas páginas mostram os resultados do Anexo 14 e comparam o saldo orçamentário com o cálculo a partir do Anexo 1. Até outubro usa-se a despesa liquidada e, no encerramento, a empenhada. A projeção linear anualiza o acumulado por média simples, sem ajuste sazonal. Meses sem publicação, percentual ausente e saldo nulo são situações distintas. Os indicadores parciais não certificam o encerramento.
 
 Para validar, compare previsão, dotação e estágios da execução com o Anexo 1, os restos do Executivo e os resultados com o Anexo 14 e a relação entre DTP e RCL ajustada com o Anexo 1 do RGF. Teste também o encerramento, valores ausentes e troca de município. Execute python -m unittest -q para os testes automatizados.
+
+## Consulta por órgão e conferência fiscal
+
+Em **Relatórios → Consultas oficiais → Abrangência • órgão público**, escolha o grupo ou o órgão por nome. Ative **Resumo de receita e despesa por órgão** para emitir um PDF curto. Confira a entidade identificada nos movimentos e os meses recebidos. Um grupo de entidades não representa automaticamente todo o Poder.
+
+Em **Consolidado → Gerencial do Executivo → Apurar com balancetes**, baixe o modelo CSV e informe os saldos acumulados de cada rubrica. Use o mesmo esquema para XLSX. Deixe em branco o que não conseguiu conferir. O leitor de PDF foi testado com o par Balancete da Receita por Fonte de Recursos e AGRREO de Araçoiaba da Serra em outubro de 2026. Outros leiautes e ajustes de dezembro podem exigir o modelo. Selecione **Consultar dados oficiais**. Confira os alertas antes de distribuir o relatório.
+
+O resumo cruza saldos e anexos do Siconfi. A projeção padrão anualiza a média. A alternativa histórica corrige os meses restantes do ano anterior pela taxa informada. As referências parciais são gerenciais e dependem do período, do Poder e das deduções aplicáveis. A conferência documental dos limites, das fontes vinculadas e das emendas continua necessária.
