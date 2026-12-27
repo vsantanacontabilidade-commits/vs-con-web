@@ -201,7 +201,7 @@ def consultar(
             break
         if espera():
             for chave in jobs[i:]:
-                status.setdefault(chave, "Na fila • limite do TCE-SP")
+                status[chave] = "Na fila • limite do TCE-SP"
             break
         df, msg = mensal(slug, ano, *j)
         status[j] = msg
@@ -211,7 +211,7 @@ def consultar(
             progresso(ano, j, df, msg)
         if "Limite de consultas" in msg:
             for chave in jobs[i + 1 :]:
-                status.setdefault(chave, "Na fila • limite do TCE-SP")
+                status[chave] = "Na fila • limite do TCE-SP"
             break
     return montar(partes, status, fim)
 
@@ -319,8 +319,27 @@ def relatorio(p, k):
         for (m, t), v in p["tcesp"].get("status", {}).items()
         if t == tipo and m in meses
     ]
+    anteriores = [
+        f"{m:02d}/{p['ano']}"
+        for (m, t), msg in p["tcesp"].get("status", {}).items()
+        if t == tipo and m in meses and msg.startswith("Consulta anterior")
+    ]
+    if anteriores:
+        nota += (
+            "Atualização parcial. Valores da consulta anterior em "
+            + ", ".join(sorted(anteriores))
+            + ". "
+        )
     if any(v.startswith("Importado") for v in status):
+        if all(
+            v.startswith("Importado")
+            for (m, t), v in p["tcesp"]["status"].items()
+            if t == tipo and m in meses and (m, t) in p["tcesp"]["partes"]
+        ):
+            ref = ref.replace("TCE-SP •", "Arquivo importado •")
         nota += "Inclui arquivos importados pelo usuário. "
+    if any("Excel" in v for v in status):
+        nota += "Inclui base Excel. "
     if any("CSV" in v for v in status):
         nota += "Inclui base CSV. "
     total = "Acumulado parcial" if ausentes or sem_codigo else "Acumulado do período"

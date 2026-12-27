@@ -89,7 +89,7 @@ def baixar(nome):
     return buf.getvalue()
 
 
-def converter_arquivo(data):
+def converter_arquivo(data, tipo=None):
     if len(data) > 75_000_000:
         raise ValueError("Envie um recorte menor.")
     if is_zipfile(io.BytesIO(data)):
@@ -99,9 +99,18 @@ def converter_arquivo(data):
             if sum(x.file_size for x in z.infolist()) > 100_000_000:
                 raise ValueError("Planilha muito grande.")
         with pd.ExcelFile(io.BytesIO(data), engine="openpyxl") as book:
-            if len(book.sheet_names) != 1:
-                raise ValueError("Use um arquivo com uma única aba de movimentos.")
-            df = book.parse(dtype=str, keep_default_na=False)
+            abas = book.sheet_names
+            if len(abas) != 1:
+                abas = [
+                    a
+                    for a in abas
+                    if normal(a) in (tipo, (tipo or "").removesuffix("s"))
+                ]
+            if len(abas) != 1:
+                raise ValueError(
+                    "Use uma aba intitulada Receitas, Despesas ou RCL para a base escolhida."
+                )
+            df = book.parse(abas[0], dtype=str, keep_default_na=False)
     elif data.lstrip().startswith((b"{", b"[")):
         obj = json.loads(data)
         if isinstance(obj, dict):
@@ -167,6 +176,7 @@ def ler_base(data, tipo, p, *, substituir=False):
         "mes": [
             "mes",
             "mesreferencia",
+            "mesdereferencia",
             "mesexercicio",
             "nrmes",
             "dsmes",
@@ -182,8 +192,10 @@ def ler_base(data, tipo, p, *, substituir=False):
             "vlreceita",
             "valorarrecadado",
             "valorarrecadacao",
+            "valordaarrecadacao",
+            "receitaarrecadada",
         ],
-        "vl_despesa": ["vldespesa", "valordespesa"],
+        "vl_despesa": ["vldespesa", "valordespesa", "valordadespesa"],
         "rcl": [
             "rcl",
             "vlrcl",
@@ -205,7 +217,14 @@ def ler_base(data, tipo, p, *, substituir=False):
             req.add("evento")
     partes = []
     n = 0
-    for stream in abrir(converter_arquivo(data)):
+    formato = "CSV"
+    if data.lstrip().startswith((b"[", b"{")):
+        formato = "JSON"
+    elif is_zipfile(io.BytesIO(data)):
+        with ZipFile(io.BytesIO(data)) as z:
+            if "xl/workbook.xml" in z.namelist():
+                formato = "Excel"
+    for stream in abrir(converter_arquivo(data, tipo)):
         amostra = stream.read(65536)
         stream.seek(0)
         try:
@@ -273,7 +292,68 @@ def ler_base(data, tipo, p, *, substituir=False):
             g.to_json(orient="records").encode(), tipo, p["ano"], int(m)
         )
         bases[m, tipo] = trecho
-        status[m, tipo] = f"CSV • {len(trecho)} registros"
+        status[m, tipo] = f"{formato} • {len(trecho)} registros"
     if not substituir and len(bases) == len(t.get("partes", {})):
         raise ValueError("As competências importadas já estão preenchidas.")
     return tcesp.montar(bases, status, tcesp.intervalo(p)[-1])
+
+
+def links_movimentos(html, pagina, tipo, ano):
+    """Somente arquivos da página municipal no próprio portal, sem filtros de usuário."""
+    from html.parser import HTMLParser
+    from urllib.parse import urljoin, urlsplit
+
+    links = []
+
+    class Arquivos(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag != "a":
+                return
+            url = urljoin(pagina, dict(attrs).get("href") or "")
+            u = urlsplit(url)
+            caminho = u.path.lower()
+            if (
+                u.scheme == "https"
+                and u.netloc == urlsplit(tcesp.BASE).netloc
+                and caminho.endswith((".csv", ".xlsx", ".zip"))
+                and tipo.removesuffix("s") in caminho
+                and str(ano) in caminho
+                and url not in links
+            ):
+                links.append(url)
+
+    Arquivos().feed(html)
+    return links
+
+
+@st.cache_data(ttl=1800, max_entries=8, show_spinner=False)
+def arquivo_municipal(slug, municipio, ano, tipo):
+    if tipo not in tcesp.TIPOS or not re.fullmatch("[a-z0-9-]+", slug):
+        raise ValueError
+    pagina = f"{tcesp.BASE}/municipio/{slug}/{ano}/{tipo}"
+
+    def ler(url, limite):
+        with requests.get(
+            url, stream=True, allow_redirects=False, timeout=(4, 12)
+        ) as r:
+            if r.status_code != 200 or int(r.headers.get("Content-Length", 0)) > limite:
+                raise ValueError
+            buf = io.BytesIO()
+            for bloco in r.iter_content(131072):
+                buf.write(bloco)
+                if buf.tell() > limite:
+                    raise ValueError
+            return buf.getvalue()
+
+    html = ler(pagina, 4_000_000).decode("utf-8", errors="replace")
+    for url in links_movimentos(html, pagina, tipo, ano)[:3]:
+        try:
+            base = ler_base(
+                ler(url, 75_000_000),
+                tipo,
+                dict(ano=ano, mun_nome=municipio, inicio=1, fim=12, tcesp={}),
+            )
+            return base
+        except (ValueError, requests.RequestException):
+            continue
+    return {}

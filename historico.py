@@ -30,48 +30,85 @@ def buscar(
     progresso=None,
     usar_csv=True,
 ):
-    atual = tcesp.consultar(
-        slug, ano, fim, atuais, cancelar=cancelar, progresso=progresso
-    )
-    anterior = {}
-    if fim < 12:
-        anterior = tcesp.consultar(
-            slug,
-            ano - 1,
-            12,
-            anteriores,
-            primeiro=fim + 1,
-            cancelar=cancelar,
-            progresso=progresso,
-        )
     falhas = []
-    for y, base, meses in [
-        (ano, atual, range(1, fim + 1)),
-        (ano - 1, anterior, range(fim + 1, 13)),
+    saidas = []
+    for y, inicio, final, origem in [
+        (ano, 1, fim, atuais),
+        (ano - 1, fim + 1, 12, anteriores),
     ]:
-        faltam = [m for m in meses if (m, "receitas") not in base["partes"]]
-        if not usar_csv or tcesp.espera() or (cancelar and cancelar.is_set()):
-            break
-        if not faltam:
+        if inicio > final:
+            saidas.append({})
             continue
-        try:
-            dados = receitas_anuais(y, nome)
-            for m in faltam:
-                key = (m, "receitas")
-                if key in dados:
-                    base["partes"][key] = dados[key]
-                    base["status"][key] = "CSV anual do TCE-SP"
-        except (
-            requests.RequestException,
-            ValueError,
-            KeyError,
-            TypeError,
-            OverflowError,
-            BadZipFile,
-        ):
-            falhas.append(
-                f"Base anual de receitas de {y} indisponível ou incompatível."
+        partes = dict((origem or {}).get("partes", {}))
+        status = dict((origem or {}).get("status", {}))
+
+        def parado():
+            return tcesp.espera() > 0 or (cancelar and cancelar.is_set())
+
+        def incorporar(dados, mensagens):
+            for chave, df in dados.items():
+                if inicio <= chave[0] <= final and chave not in partes and not df.empty:
+                    partes[chave] = df
+                    status[chave] = mensagens.get(
+                        chave, f"CSV anual • {len(df)} registros"
+                    )
+                    if progresso:
+                        progresso(y, chave, df, status[chave])
+
+        if usar_csv:
+            for tipo in tcesp.TIPOS:
+                if parado() or all(
+                    (m, tipo) in partes for m in range(inicio, final + 1)
+                ):
+                    continue
+                try:
+                    municipal = bases.arquivo_municipal(slug, nome, y, tipo)
+                    incorporar(municipal.get("partes", {}), municipal.get("status", {}))
+                except (
+                    requests.RequestException,
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    OverflowError,
+                    BadZipFile,
+                    ArithmeticError,
+                    IndexError,
+                    OSError,
+                ):
+                    falhas.append(
+                        f"Arquivo municipal de {tipo} de {y} indisponível ou incompatível."
+                    )
+            if not parado() and any(
+                (m, "receitas") not in partes for m in range(inicio, final + 1)
+            ):
+                try:
+                    incorporar(receitas_anuais(y, nome), {})
+                except (
+                    requests.RequestException,
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    OverflowError,
+                    BadZipFile,
+                    ArithmeticError,
+                    IndexError,
+                    OSError,
+                ):
+                    falhas.append(
+                        f"Base anual de receitas de {y} indisponível ou incompatível."
+                    )
+        saidas.append(
+            tcesp.consultar(
+                slug,
+                y,
+                final,
+                dict(partes=partes, status=status),
+                primeiro=inicio,
+                cancelar=cancelar,
+                progresso=progresso,
             )
+        )
+    atual, anterior = saidas
     return atual, anterior, falhas
 
 

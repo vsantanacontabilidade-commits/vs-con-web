@@ -42,3 +42,38 @@ class Fontes(unittest.TestCase):
         self.assertFalse(d.quadro(v, "des")[2])
         with self.assertRaises(ValueError):
             d.referencia(dados, "outra")
+
+    def test_excel_misto(self):
+        import pandas as pd
+
+        buf = BytesIO()
+        with pd.ExcelWriter(buf, engine="openpyxl") as livro:
+            for tipo, campo in [
+                ("Receitas", "Valor da arrecadação"),
+                ("Despesas", "Valor da despesa"),
+            ]:
+                pd.DataFrame(
+                    [
+                        {
+                            "Município": "Araçoiaba da Serra",
+                            "Exercício": 2026,
+                            "Mês de referência": "Janeiro",
+                            "Órgão": "Prefeitura",
+                            "Evento": "Pago",
+                            campo: 12.35,
+                        }
+                    ]
+                ).to_excel(livro, sheet_name=tipo, index=False)
+        for tipo in ["receitas", "despesas"]:
+            base = d.ler_base(buf.getvalue(), tipo, self.p)
+            self.assertEqual(base[tipo].centavos.tolist(), [1235])
+            self.assertIn("Excel", base["status"][1, tipo])
+            self.p["tcesp"] = base
+        self.assertEqual(len(base["partes"]), 2)
+
+    def test_link(self):
+        html = '<a href="/dados/despesas-2026.xlsx">Excel</a><a href="https://outro.com/despesas-2026.csv">Link</a><a href="/receitas-2026.csv">Outro</a>'
+        self.assertEqual(
+            d.links_movimentos(html, d.CATALOGO, "despesas", 2026),
+            [d.tcesp.BASE + "/dados/despesas-2026.xlsx"],
+        )

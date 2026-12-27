@@ -18,13 +18,15 @@ Em **Cadastrar-se**, informe nome, usuário, município e senha. O administrador
 
 Em **Alterar senha**, informe usuário, senha atual e a nova senha duas vezes. Se houver segundo fator administrativo, informe o código. A troca invalida as sessões anteriores. Volte a **Entrar**. A troca exige a senha atual e respeita o bloqueio de tentativas.
 
-## Planilha de resultados
+## Importar ou digitar dados
 
-Em **Relatórios → Origem dos dados → Planilha de resultados**, selecione município, exercício e mês. Recalcule e salve o XLSX antes de importar. O sistema procura a aba do município com o quadro mensal de quatro cenários, no leiaute de outubro. Ele lê os saldos salvos no arquivo e confere a liquidez. As projeções e premissas vêm da planilha. O quadro gerencial em A3 pode ser visualizado, impresso ou baixado em PDF. As demais abas não compõem o PDF. A planilha do cliente não integra este repositório.
+Escolha um arquivo de movimentos (CSV, Excel, JSON ou ZIP), um XML AUDESP ou a digitação de saldos. No Excel use uma única aba ou abas nomeadas Receitas, Despesas e RCL. Importe cada base separadamente. Confira os meses antes de emitir o documento.
+
+Nas consultas oficiais, o sistema procura links diretos para arquivos municipais de receitas e despesas no portal do TCE-SP, tenta o CSV anual de receitas e consulta pela API os meses que faltam. O limite para o arquivo compactado é de 75 MB. As bases estaduais de despesas que excedem esse limite exigem um recorte municipal. A disponibilidade dos arquivos e dos meses depende do portal.
 
 ## Seleção de vários quadros
 
-Em **Relatórios**, ative **Selecionar vários quadros**. Marque os temas individualmente, use **Marcar todos** ou **Limpar seleção**. A lista acompanha a origem escolhida. A planilha de resultados já gera um quadro único com os quatro cenários.
+Em **Relatórios**, ative **Selecionar vários quadros**. Marque os temas individualmente, use **Marcar todos** ou **Limpar seleção**. A lista acompanha a origem escolhida.
 
 Na consulta oficial, o relatório abre automaticamente com os dados disponíveis e a análise de cada quadro aplicável. Para dados inseridos manualmente, escolha **Gerar PDF da seleção** para visualizar e baixar um único PDF A4 na ordem do menu ou **Imprimir seleção**. A lista de quadros sem dados aparece antes da impressão. Se houver ausências, confira e use **Imprimir** para prosseguir com os disponíveis. Os quadros individuais mantêm a identificação da fonte, da competência e a numeração própria. Para o leiaute de anexo MDF em A3, use a seleção individual.
 
@@ -69,7 +71,7 @@ Os anexos complementares usam os modelos de entrada do próprio sistema. Transcr
 
 ## Execução mensal
 
-A tela inicial **Relatórios** reúne a execução, a importação e as fontes de dados. Em **Origem dos dados**, escolha **XML AUDESP** ou **Inclusão manual**, selecione município, exercício e mês. O modo mensal não consulta o Siconfi ou o portal do TCE-SP. Para usar XML, selecione o arquivo e clique em **Validar e importar XML**. Confira os saldos e exporte para Excel antes de sair.
+A tela inicial **Relatórios** reúne a execução, a importação e as fontes de dados. Em **Origem dos dados**, escolha **Importar ou digitar dados** e depois **XML AUDESP** ou **Digitar saldos**, selecione município, exercício e mês. O modo mensal não consulta o Siconfi ou o portal do TCE-SP. Para usar XML, selecione o arquivo e clique em **Validar e importar XML**. Confira os saldos e exporte para Excel antes de sair.
 
 Em **Relatórios**, o modo mensal oferece execução da receita e da despesa, projeções de receita e despesa, resultado orçamentário, relatório e projeção financeira e resumo da execução mensal. Dados ausentes permanecem em branco ou com traço. Os demais temas dependem de detalhamento adicional e ficam em **Consultas oficiais**.
 
@@ -82,7 +84,7 @@ Em **Relatórios**, o modo mensal oferece execução da receita e da despesa, pr
 
 Em **Origem dos dados → Transparência SP**, o sistema consulta a [API comunitária](https://transparenciasp.com.br/portal/api/cidades.php) e mostra a competência da própria cidade. A consulta usa o último acumulado publicado, com cache de uma hora. O botão de atualização renova a leitura. A fonte é independente dos XMLs e dos demonstrativos oficiais. O portal não fornece por essa rota os lançamentos individuais de cada mês. Os totais são apresentados sem somar os eventos.
 
-Em **Relatórios → Consultas oficiais → Importar e exportar dados → TCE-SP • Importar CSV, Excel, JSON ou ZIP**, consulte o [catálogo do Tribunal](https://transparencia.tce.sp.gov.br/conjunto-de-dados). A busca direta de receitas anuais e RCL depende da publicação e do leiaute do arquivo. A importação aceita uma aba XLSX, lista JSON, CSV ou um ZIP com um CSV, de até 75 MB enviados. Para despesas, use um recorte completo por município e competência ou consulte a [API mensal](https://transparencia.tce.sp.gov.br/apis). O portal ainda indica 2014 a 2019 na documentação da API, embora haja respostas posteriores.
+Em **Relatórios → Consultas oficiais → Importar e exportar dados → Movimentos • CSV, Excel, JSON ou ZIP**, consulte o [catálogo do Tribunal](https://transparencia.tce.sp.gov.br/conjunto-de-dados). A busca direta de receitas anuais e RCL depende da publicação e do leiaute do arquivo. A importação aceita XLSX com aba única ou abas por tipo, lista JSON, CSV ou um ZIP com um CSV, de até 75 MB enviados. Para despesas, use um recorte completo por município e competência ou consulte a [API mensal](https://transparencia.tce.sp.gov.br/apis). O portal ainda indica 2014 a 2019 na documentação da API, embora haja respostas posteriores.
 
 O CSV deve conter município, ano e mês. Receitas precisam ainda de órgão e vl_arrecadacao. Despesas exigem órgão, evento e vl_despesa. Para RCL use uma linha por competência com o campo rcl. A rotina reconhece variações desses cabeçalhos e filtra município e exercício. Meses já preenchidos não são somados novamente. A RCL mensal fica separada do Anexo 3 do RREO. A dívida ativa tem link para o catálogo, sem importação automática.
 

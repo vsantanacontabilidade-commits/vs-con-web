@@ -258,7 +258,9 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
         pickle.dumps((p, keys, poder, fonte, rcl, local, comunidade), protocol=5)
     ).hexdigest()
     ss = st.session_state
-    automatico = oficial and p.get("consultado")
+    automatico = oficial and (
+        p.get("consultado") or bool(p.get("tcesp", {}).get("partes"))
+    )
     a, b = st.columns(2)
     criar = automatico or a.button(
         "Gerar PDF da seleção", type="primary", width="stretch"

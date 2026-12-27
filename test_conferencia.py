@@ -58,6 +58,7 @@ class Conferencia(unittest.TestCase):
         with (
             patch("tcesp.mensal", return_value=(None, "HTTP 503")) as req,
             patch("historico.receitas_anuais", return_value={}),
+            patch("historico.bases.arquivo_municipal", return_value={}),
         ):
             a, b, _ = historico.buscar("teste", "Teste", 2026, 10)
             self.assertEqual(req.call_count, 24)

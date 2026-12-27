@@ -18,7 +18,8 @@ def copia(base):
 
 
 class Busca:
-    def __init__(self, slug, p):
+    def __init__(self, slug, p, reserva=None):
+        self.reserva = reserva or {}
         self.slug = slug
         self.chave = (p["ibge"], p["ano"], p["fim"])
         self.cancelar = threading.Event()
@@ -49,7 +50,7 @@ class Busca:
             copia(p.get("anterior", {})),
             self.cancelar,
             self.receber,
-            self.tentativas <= 2,
+            self.tentativas == 1,
         )
 
     def aguardar(self):
@@ -63,6 +64,8 @@ class Busca:
             ano, chave, df, msg = self.fila.get()
             base = p["tcesp"] if ano == p["ano"] else p["anterior"]
             if chave not in base["partes"]:
+                if base["status"].get(chave) != msg:
+                    self.alterado = True
                 base["status"][chave] = msg
                 if df is not None:
                     base["partes"][chave] = df
@@ -70,7 +73,7 @@ class Busca:
         if pronto:
             try:
                 atual, anterior, avisos = self.futuro.result()
-                if avisos or self.tentativas <= 2:
+                if avisos or self.tentativas == 1:
                     p["falhas_csv"] = avisos
                 for nome, base in (("tcesp", atual), ("anterior", anterior)):
                     for chave, msg in base.get("status", {}).items():
@@ -108,12 +111,29 @@ class Busca:
                 or not (limite or transitoria)
                 or self.tentativas >= (8 if limite else 3)
             )
+            if self.final:
+                for nome in ("tcesp", "anterior"):
+                    base = p[nome]
+                    for chave, msg in list(base["status"].items()):
+                        if chave in base["partes"]:
+                            continue
+                        if "fila" in msg.lower() or "limite" in msg.lower():
+                            msg = "Sem retorno • limite do TCE-SP"
+                        elif msg == "Aguardando consulta":
+                            msg = "Sem retorno • consulta interrompida"
+                        anterior = self.reserva.get(nome, {}).get(chave)
+                        if anterior is not None:
+                            base["partes"][chave] = anterior
+                            msg = (
+                                "Consulta anterior • atualização indisponível • " + msg
+                            )
+                        base["status"][chave] = msg
             self.proxima = time.monotonic() + (
                 max(5, tcesp.espera()) if limite else 20 * self.tentativas
             )
         elif not self.futuro:
             self.iniciar(p)
-        if pronto or self.alterado and time.monotonic() - self.publicado >= 15:
+        if pronto or self.alterado and time.monotonic() - self.publicado >= 6:
             self.publicado = time.monotonic()
             self.alterado = False
             for nome, fim in (("tcesp", p["fim"]), ("anterior", 12)):
@@ -131,6 +151,7 @@ def interromper():
 
 def iniciar(slug, p, antigo):
     interromper()
+    reserva = {}
     completos = (
         sum(len(antigo.get(n, {}).get("partes", {})) for n in ("tcesp", "anterior"))
         == 24
@@ -138,16 +159,28 @@ def iniciar(slug, p, antigo):
     for nome, fim in (("tcesp", p["fim"]), ("anterior", 12)):
         b = copia(antigo.get(nome, {}))
         # Só refaça a janela inteira após uma consulta completa. Preserve as importações.
-        if completos and b["partes"]:
+        if completos or any(
+            v.startswith("Consulta anterior") for v in b["status"].values()
+        ):
+            reserva[nome] = {
+                k: v
+                for k, v in b["partes"].items()
+                if completos or b["status"].get(k, "").startswith("Consulta anterior")
+            }
             b["partes"] = {
                 k: v
                 for k, v in b["partes"].items()
-                if b["status"].get(k, "").startswith("Importado")
+                if k not in reserva[nome]
+                or b["status"].get(k, "").startswith("Importado")
             }
             b["status"] = {k: v for k, v in b["status"].items() if k in b["partes"]}
+        for m in range(1 if nome == "tcesp" else p["fim"] + 1, fim + 1):
+            for tipo in tcesp.TIPOS:
+                if (m, tipo) not in b["partes"]:
+                    b["status"][m, tipo] = "Aguardando consulta"
         p[nome] = tcesp.montar(b["partes"], b["status"], fim)
     p["falhas_csv"] = []
-    st.session_state.busca_portal = Busca(slug, p)
+    st.session_state.busca_portal = Busca(slug, p, reserva)
 
 
 @st.fragment(run_every=4)

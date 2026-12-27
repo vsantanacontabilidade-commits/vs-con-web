@@ -25,7 +25,6 @@ import lote
 import mdf_pdf
 import orcamento
 import previa
-import resultados
 import tcesp
 from complementos import importar, modelo
 from impressao import mes, numero, periodo
@@ -107,8 +106,8 @@ def formatar_tabela_tce(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def conjuntos(p):
-    with st.expander("TCE-SP • Importar CSV, Excel, JSON ou ZIP"):
+def conjuntos(p, aberto=False):
+    with st.expander("Movimentos • CSV, Excel, JSON ou ZIP", expanded=aberto):
         st.link_button("Abrir catálogo oficial", abertos.CATALOGO)
         st.caption(
             "Use dados com município, ano e mês. A importação preserva os meses já preenchidos. Para a base de despesas de todos os municípios, envie um recorte municipal com todos os registros dos meses desejados."
@@ -127,7 +126,7 @@ def conjuntos(p):
                 "O arquivo anual de todos os municípios ultrapassa o limite de envio de 75 MB. Use o recorte municipal ou consulte a API mensal."
             )
         arq = st.file_uploader(
-            "Movimentos municipais • uma aba, com município, ano e mês",
+            "Movimentos municipais • informe município, ano e mês em cada linha",
             type=["zip", "csv", "xlsx", "json"],
             max_upload_size=75,
             key=f"base_{p['ibge']}_{p['ano']}_{p['bimestre']}_{tipo}",
@@ -166,7 +165,7 @@ def conjuntos(p):
                 if tipo == "rcl":
                     p["rcl_tce"] = resultado
                     p["rcl_origem"] = (
-                        "CSV enviado pelo usuário"
+                        "Arquivo enviado pelo usuário"
                         if importar
                         else "TCE-SP • Base aberta"
                     )
@@ -174,12 +173,18 @@ def conjuntos(p):
                     if importar:
                         for chave, msg in resultado["status"].items():
                             if (
-                                substituir or chave not in p["tcesp"].get("partes", {})
-                            ) and msg.startswith("CSV"):
+                                (
+                                    substituir
+                                    or chave not in p["tcesp"].get("partes", {})
+                                )
+                                and chave[1] == tipo
+                                and msg.startswith(("CSV", "Excel", "JSON"))
+                            ):
                                 resultado["status"][chave] = "Importado • " + msg
                     p["tcesp"] = resultado
                     p["preferida"] = "TCE-SP"
-                st.success("Base carregada. Confira os valores em Relatórios.")
+                st.session_state.aviso_importacao = "Base carregada. A situação mensal e os relatórios foram atualizados."
+                st.rerun()
             except requests.RequestException:
                 st.warning(
                     "Arquivo indisponível no portal para esta consulta. Verifique o exercício no catálogo e tente importar o CSV."
@@ -196,6 +201,7 @@ def conjuntos(p):
                             "As competências",
                             "Mais de uma",
                             "Use um recorte",
+                            "Use uma aba",
                         )
                     )
                     else "Arquivo incompatível. Confira o cabeçalho, o mês e os valores."
@@ -280,12 +286,34 @@ def cobertura(p):
         )
     )
     falta = any(n < total for n in contagem.values())
+    if any(
+        msg.startswith("Consulta anterior")
+        for (m, _), msg in t.get("status", {}).items()
+        if m in meses
+    ):
+        st.warning(
+            "Alguns meses não puderam ser atualizados. Os valores da consulta anterior estão identificados na tabela."
+        )
     if falta:
         st.warning(
             "Há competências sem retorno do TCE-SP. Consulte a situação abaixo. Os dados do Siconfi permanecem separados."
         )
     with st.expander("Situação por mês e acesso ao portal", expanded=False):
-        st.dataframe(tcesp.situacao(p), hide_index=True)
+        st.dataframe(tcesp.situacao(p), hide_index=True, width="stretch")
+        movimentos = historico.movimentos(p)
+        if len(movimentos.columns) > 1:
+            st.caption(
+                "Movimentos por competência do município • o traço indica ausência de valor. Os estágios da despesa são separados."
+            )
+            st.dataframe(
+                movimentos[
+                    movimentos["Competência"].isin(
+                        [f"{m:02d}/{p['ano']}" for m in meses]
+                    )
+                ],
+                hide_index=True,
+                width="stretch",
+            )
         for tipo in tcesp.TIPOS:
             st.link_button(
                 f"Abrir {tipo} no TCE-SP",
@@ -333,10 +361,11 @@ def cobertura(p):
                         f"Importado • {len(df)} registros"
                     )
                     p["tcesp"] = tcesp.montar(t["partes"], t["status"], meses[-1])
+                    p["preferida"] = "TCE-SP"
                     st.rerun()
     if falta and "busca_portal" not in st.session_state:
         st.caption(
-            "A busca terminou com lacunas. Use Atualizar consulta para retomar os meses ausentes ou importe os dados disponíveis."
+            "Os meses sem dados ficam fora dos totais. Importe os movimentos em CSV ou Excel ou consulte novamente em Consultas oficiais."
         )
 
 
@@ -859,7 +888,7 @@ def filtrar_fonte(p, k):
                     fontes[valor] = valor
         if not codigos.ne("").any() and tabela is None:
             st.warning(
-                f"Sem {modo.lower()} identificada nas {tipo}. Importe os movimentos com a coluna {campo} ou use Inclusão manual."
+                f"Sem {modo.lower()} identificada nas {tipo}. Importe os movimentos com a coluna {campo} ou use Digitar saldos."
             )
             continue
         if campo not in df:
@@ -947,7 +976,7 @@ def visualizar(p, k, poder="E"):
         fontes = p.get("locais", {})
         if k == "aud" and not fontes:
             st.info(
-                "Em Relatórios, selecione XML AUDESP ou Inclusão manual e informe os saldos."
+                "Em Relatórios, escolha Importar ou digitar dados e informe os saldos."
             )
             return
         opcoes = ([] if k == "aud" else ["Siconfi • RREO"]) + list(fontes)
@@ -1159,47 +1188,6 @@ def visualizar(p, k, poder="E"):
         )
 
 
-def quadro_resultados(area, nome, ibge, ano, m):
-    st.subheader("Execução orçamentária e projeção financeira")
-    codigo = f"{ibge}_{ano}_{m:02d}"
-    quadros = st.session_state.setdefault("quadros", {})
-    if area == "Relatórios":
-        st.caption(
-            "Use a planilha de resultados com quatro cenários, no padrão do quadro de outubro. Recalcule e salve no Excel antes de importar. Apenas o quadro selecionado fica nesta sessão."
-        )
-        arq = st.file_uploader(
-            "Planilha de resultados",
-            type=["xlsx"],
-            key="resultado" + codigo,
-            max_upload_size=10,
-        )
-        if arq and st.button("Gerar quadro de resultados", type="primary"):
-            quadros.pop(codigo, None)
-            try:
-                quadros[codigo] = resultados.gerar(arq.getvalue(), nome, ano, m)
-            except ValueError as exc:
-                st.error(
-                    str(exc)
-                    if str(exc).startswith(
-                        ("Planilha", "Confira", "Quadro", "Use", "Há")
-                    )
-                    else "Confira os campos e as fórmulas do arquivo."
-                )
-            except Exception:
-                st.error("Não foi possível ler a planilha. Confira o formato XLSX.")
-    if codigo not in quadros:
-        if area != "Relatórios":
-            st.info(
-                "Importe a planilha de resultados em Relatórios para esta competência."
-            )
-        return
-    if area == "Relatórios" and st.button("Remover quadro"):
-        del quadros[codigo]
-        st.rerun()
-    acao = "Visualizar"
-    previa.exibir(quadros[codigo], f"VS_{codigo}_Resultados.pdf", acao, "A3")
-
-
 def consulta_fiscal(nome, ibge, ano, k):
     ss = st.session_state
     if k == "rreo":
@@ -1344,19 +1332,26 @@ def main():
         return
     origens = [
         "Consultas oficiais",
-        "XML AUDESP",
-        "Inclusão manual",
-        "Planilha de resultados",
+        "Importar ou digitar dados",
         "Transparência SP",
     ]
     origem = st.radio(
         "Origem dos dados",
         origens,
-        index=origens.index(ss.get("origem_ativa", origens[0])),
+        index=origens.index(ss.origem_ativa)
+        if ss.get("origem_ativa") in origens
+        else 0,
         horizontal=True,
     )
     ss.origem_ativa = origem
-    independente = origem != origens[0]
+    metodo = None
+    if origem == "Importar ou digitar dados":
+        metodo = st.selectbox(
+            "Como deseja informar os dados?",
+            ["CSV, Excel, JSON ou ZIP", "XML AUDESP", "Digitar saldos"],
+        )
+    arquivos = metodo == "CSV, Excel, JSON ou ZIP"
+    independente = metodo is not None and not arquivos
     if origem == "Transparência SP":
         a = st.container()
     elif independente:
@@ -1378,7 +1373,7 @@ def main():
     ano = b.selectbox("Exercício", list(range(datetime.now().year, 2022, -1)))
     locais = ss.setdefault("movimentos", {}).setdefault((ibge, ano), {})
     if independente:
-        fonte = "XML AUDESP" if origem == "XML AUDESP" else "Manual"
+        fonte = "XML AUDESP" if metodo == "XML AUDESP" else "Manual"
         m = c.selectbox(
             "Mês de referência",
             list(range(1, 13)),
@@ -1386,9 +1381,6 @@ def main():
             format_func=lambda m: tcesp.MESES[m - 1].capitalize(),
         )
         ss.mes_ativo = m
-        if origem == "Planilha de resultados":
-            quadro_resultados(area, nome, ibge, ano, m)
-            return
         p = dict(
             ibge=ibge,
             mun_nome=nome,
@@ -1549,7 +1541,7 @@ def main():
         ss.pop("pdf_atual", None)
         ss.pop("pack", None)
         ss.ctx = ctx
-    if st.button(
+    if not arquivos and st.button(
         "Atualizar consulta"
         if ss.get("pack", {}).get("consultado")
         else "Consultar dados oficiais",
@@ -1623,6 +1615,10 @@ def main():
     p.update(inicio=inicio, fim=fim, perfil=grupo)
     if "busca_portal" in ss:
         coleta.acompanhar()
+    if ss.get("aviso_importacao"):
+        st.success(ss.pop("aviso_importacao"))
+    if arquivos:
+        conjuntos(p, aberto=True)
     p.pop("orgao", None)
     p["locais"] = (
         {
@@ -1655,7 +1651,8 @@ def main():
         "Importar e exportar dados", on_change="rerun", key="ferramentas_" + ctx
     ) as ferramentas:
         if ferramentas.open:
-            conjuntos(p)
+            if not arquivos:
+                conjuntos(p)
             if not isolado:
                 fontes(p, ctx)
     if isolado:
@@ -1706,7 +1703,7 @@ def main():
                 resultado.info(
                     "Consulte ou importe os dados do TCE-SP para listar os órgãos."
                 )
-            if p.get("consultado"):
+            if p.get("consultado") or p["tcesp"].get("partes"):
                 cobertura(p)
             return
         p = {**p, "orgao": orgao, "locais": {}}
@@ -1758,7 +1755,9 @@ def main():
                             )
         else:
             st.info(
-                "Consulte os dados oficiais ou escolha outra origem de dados para gerar o relatório."
+                "Importe a base de movimentos para abrir o relatório."
+                if arquivos
+                else "Consulte os dados oficiais ou escolha outra origem de dados para gerar o relatório."
             )
     if p.get("consultado") or p["tcesp"].get("partes"):
         with st.expander("Conferir meses recebidos do TCE-SP"):
