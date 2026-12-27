@@ -198,9 +198,12 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
             preferida == "TCE-SP"
             or (
                 not preferida
-                and any(
-                    k in keys and not p["tcesp"][tipo].empty
-                    for k, tipo in [("rec", "receitas"), ("des", "despesas")]
+                and (
+                    "busca_portal" in st.session_state
+                    or any(
+                        k in keys and not p["tcesp"][tipo].empty
+                        for k, tipo in [("rec", "receitas"), ("des", "despesas")]
+                    )
                 )
             )
         )
@@ -255,18 +258,22 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
         pickle.dumps((p, keys, poder, fonte, rcl, local, comunidade), protocol=5)
     ).hexdigest()
     ss = st.session_state
+    automatico = oficial and p.get("consultado")
     a, b = st.columns(2)
-    criar = a.button("Gerar PDF da seleção", type="primary", width="stretch")
-    direto = b.button("Imprimir seleção", width="stretch")
-    if criar or direto:
+    criar = automatico or a.button(
+        "Gerar PDF da seleção", type="primary", width="stretch"
+    )
+    direto = False if automatico else b.button("Imprimir seleção", width="stretch")
+    if (criar or direto) and ss.get("pdf_lote", (None,))[0] != assinatura:
         ss.pop("pdf_lote", None)
         with st.spinner("Preparando os quadros selecionados…"):
             falha = False
             if rgf and per:
                 try:
-                    p["df_rgf_" + poder.lower()] = fiscal.consultar(
-                        p["ibge"], p["ano"], per, poder, freq
-                    )
+                    chave = (p["ibge"], p["ano"], per, poder, freq)
+                    if ss.get("rgf_lote", (None,))[0] != chave:
+                        ss.rgf_lote = (chave, fiscal.consultar(*chave))
+                    p["df_rgf_" + poder.lower()] = ss.rgf_lote[1]
                 except (requests.RequestException, KeyError, ValueError, TypeError):
                     falha = True
             data, ausentes, avisos = gerar(
@@ -287,7 +294,7 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
     _, data, ausentes, avisos = ss.pdf_lote
     for msg in avisos:
         st.warning(msg)
-    if ausentes:
+    if ausentes and "busca_portal" not in ss:
         st.warning(
             "Sem dados para inclusão no PDF • "
             + ", ".join(
@@ -296,7 +303,13 @@ def emitir(p, keys, *, comunidade=None, comparar=None):
             )
         )
     if not data:
+        if automatico and "busca_portal" in ss:
+            st.info("Aguardando os dados para abrir a prévia automaticamente.")
         return
+    if automatico and "busca_portal" in ss:
+        st.info(
+            "Prévia em atualização. Os quadros serão completados à medida que os dados chegarem."
+        )
     st.success(f"{len(keys) - len(ausentes)} de {len(keys)} quadros no PDF.")
     periodo = f"B{p['bimestre']}" if oficial else f"M{p['mes']:02d}"
     if oficial and "inicio" in p:

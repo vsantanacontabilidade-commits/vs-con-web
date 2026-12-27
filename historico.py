@@ -19,17 +19,39 @@ def receitas_anuais(ano, municipio):
     )["partes"]
 
 
-def buscar(slug, nome, ano, fim):
-    atual = tcesp.consultar(slug, ano, fim)
+def buscar(
+    slug,
+    nome,
+    ano,
+    fim,
+    atuais=None,
+    anteriores=None,
+    cancelar=None,
+    progresso=None,
+    usar_csv=True,
+):
+    atual = tcesp.consultar(
+        slug, ano, fim, atuais, cancelar=cancelar, progresso=progresso
+    )
     anterior = {}
     if fim < 12:
-        anterior = tcesp.consultar(slug, ano - 1, 12, primeiro=fim + 1)
+        anterior = tcesp.consultar(
+            slug,
+            ano - 1,
+            12,
+            anteriores,
+            primeiro=fim + 1,
+            cancelar=cancelar,
+            progresso=progresso,
+        )
     falhas = []
     for y, base, meses in [
         (ano, atual, range(1, fim + 1)),
         (ano - 1, anterior, range(fim + 1, 13)),
     ]:
         faltam = [m for m in meses if (m, "receitas") not in base["partes"]]
+        if not usar_csv or tcesp.espera() or (cancelar and cancelar.is_set()):
+            break
         if not faltam:
             continue
         try:

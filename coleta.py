@@ -1,0 +1,180 @@
+"""Busca incremental por sessão. Somente a interface altera os dados exibidos."""
+
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from queue import SimpleQueue
+
+import streamlit as st
+
+import historico
+import tcesp
+
+_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="portal")
+
+
+def copia(base):
+    return {k: dict(base.get(k, {})) for k in ("partes", "status")}
+
+
+class Busca:
+    def __init__(self, slug, p):
+        self.slug = slug
+        self.chave = (p["ibge"], p["ano"], p["fim"])
+        self.cancelar = threading.Event()
+        self.fila = SimpleQueue()
+        self.futuro = None
+        self.tentativas = 0
+        self.proxima = 0.0
+        self.final = False
+        self.falha = False
+        self.publicado = 0.0
+        self.alterado = False
+        self.iniciar(p)
+
+    def receber(self, ano, chave, df, msg):
+        self.fila.put((ano, chave, df, msg))
+
+    def iniciar(self, p):
+        if self.final or self.cancelar.is_set() or self.futuro or self.aguardar() > 0:
+            return
+        self.tentativas += 1
+        self.futuro = _pool.submit(
+            historico.buscar,
+            self.slug,
+            p["mun_nome"],
+            p["ano"],
+            p["fim"],
+            copia(p["tcesp"]),
+            copia(p.get("anterior", {})),
+            self.cancelar,
+            self.receber,
+            self.tentativas <= 2,
+        )
+
+    def aguardar(self):
+        return max(0.0, self.proxima - time.monotonic(), tcesp.espera())
+
+    def aplicar(self, p):
+        if self.cancelar.is_set() or self.chave != (p["ibge"], p["ano"], p["fim"]):
+            return False
+        pronto = self.futuro is not None and self.futuro.done()
+        while not self.fila.empty():
+            ano, chave, df, msg = self.fila.get()
+            base = p["tcesp"] if ano == p["ano"] else p["anterior"]
+            if chave not in base["partes"]:
+                base["status"][chave] = msg
+                if df is not None:
+                    base["partes"][chave] = df
+                    self.alterado = True
+        if pronto:
+            try:
+                atual, anterior, avisos = self.futuro.result()
+                if avisos or self.tentativas <= 2:
+                    p["falhas_csv"] = avisos
+                for nome, base in (("tcesp", atual), ("anterior", anterior)):
+                    for chave, msg in base.get("status", {}).items():
+                        if chave not in p[nome]["partes"]:
+                            p[nome]["status"][chave] = msg
+                            if chave in base["partes"]:
+                                p[nome]["partes"][chave] = base["partes"][chave]
+                                self.alterado = True
+            except Exception:
+                self.falha = True
+            self.futuro = None
+            faltas = [
+                msg
+                for nome in ("tcesp", "anterior")
+                for k, msg in p[nome]["status"].items()
+                if k not in p[nome]["partes"]
+            ]
+            limite = any(
+                "limite" in msg.lower() or "fila" in msg.lower() for msg in faltas
+            )
+            transitoria = any(
+                any(
+                    t in msg
+                    for t in (
+                        "HTTP 5",
+                        "Tempo esgotado",
+                        "Falha de conexão",
+                        "HTTP 408",
+                    )
+                )
+                for msg in faltas
+            )
+            self.final = (
+                self.falha
+                or not (limite or transitoria)
+                or self.tentativas >= (8 if limite else 3)
+            )
+            self.proxima = time.monotonic() + (
+                max(5, tcesp.espera()) if limite else 20 * self.tentativas
+            )
+        elif not self.futuro:
+            self.iniciar(p)
+        if pronto or self.alterado and time.monotonic() - self.publicado >= 15:
+            self.publicado = time.monotonic()
+            self.alterado = False
+            for nome, fim in (("tcesp", p["fim"]), ("anterior", 12)):
+                b = p[nome]
+                p[nome] = tcesp.montar(b["partes"], b["status"], fim)
+            return True
+        return False
+
+
+def interromper():
+    tarefa = st.session_state.pop("busca_portal", None)
+    if tarefa:
+        tarefa.cancelar.set()
+
+
+def iniciar(slug, p, antigo):
+    interromper()
+    completos = (
+        sum(len(antigo.get(n, {}).get("partes", {})) for n in ("tcesp", "anterior"))
+        == 24
+    )
+    for nome, fim in (("tcesp", p["fim"]), ("anterior", 12)):
+        b = copia(antigo.get(nome, {}))
+        # Só refaça a janela inteira após uma consulta completa. Preserve as importações.
+        if completos and b["partes"]:
+            b["partes"] = {
+                k: v
+                for k, v in b["partes"].items()
+                if b["status"].get(k, "").startswith("Importado")
+            }
+            b["status"] = {k: v for k, v in b["status"].items() if k in b["partes"]}
+        p[nome] = tcesp.montar(b["partes"], b["status"], fim)
+    p["falhas_csv"] = []
+    st.session_state.busca_portal = Busca(slug, p)
+
+
+@st.fragment(run_every=4)
+def acompanhar():
+    ss = st.session_state
+    tarefa = ss.get("busca_portal")
+    p = ss.get("pack")
+    if tarefa is None or p is None:
+        return
+    atualizar = tarefa.aplicar(p)
+    if tarefa.final:
+        if tarefa.falha:
+            p["avisos"].append(
+                "Falha na leitura do portal. Os registros disponíveis foram preservados."
+            )
+        ss.pop("busca_portal", None)
+        st.rerun()
+    if atualizar:
+        st.rerun()
+    recebidos = sum(len(p[n]["partes"]) for n in ("tcesp", "anterior"))
+    segundos = int(tarefa.aguardar() + 0.99)
+    situacao = (
+        f"Retomada automática em {segundos} s"
+        if segundos
+        else "Buscando os meses restantes"
+    )
+    st.progress(
+        min(1.0, recebidos / 24),
+        text=f"TCE-SP • {recebidos} de 24 retornos mensais • {situacao}",
+    )

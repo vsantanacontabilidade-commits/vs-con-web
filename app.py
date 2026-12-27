@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import io
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -17,6 +16,7 @@ from defusedxml import ElementTree as ET
 import acesso as auth
 import audesp
 import cenarios
+import coleta
 import dados_abertos as abertos
 import fiscal as f
 import fontes_recurso as fr
@@ -279,7 +279,7 @@ def cobertura(p):
             for k, n in contagem.items()
         )
     )
-    falta = len(partes) < 2 * total
+    falta = any(n < total for n in contagem.values())
     if falta:
         st.warning(
             "Há competências sem retorno do TCE-SP. Consulte a situação abaixo. Os dados do Siconfi permanecem separados."
@@ -334,12 +334,10 @@ def cobertura(p):
                     )
                     p["tcesp"] = tcesp.montar(t["partes"], t["status"], meses[-1])
                     st.rerun()
-    if falta and st.button("Buscar meses pendentes no TCE-SP"):
-        with st.spinner("Consultando as competências pendentes…"):
-            p["tcesp"] = tcesp.consultar(
-                slug, p["ano"], meses[-1], t, primeiro=meses.start
-            )
-        st.rerun()
+    if falta and "busca_portal" not in st.session_state:
+        st.caption(
+            "A busca terminou com lacunas. Use Atualizar consulta para retomar os meses ausentes ou importe os dados disponíveis."
+        )
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -958,7 +956,12 @@ def visualizar(p, k, poder="E"):
             if not tcesp.compativel(p):
                 opcoes = ["TCE-SP"]
             else:
-                opcoes.insert(0 if not p["tcesp"][tipo].empty else 1, "TCE-SP")
+                opcoes.insert(
+                    0
+                    if "busca_portal" in st.session_state or not p["tcesp"][tipo].empty
+                    else 1,
+                    "TCE-SP",
+                )
         if k in p.get("quadros", {}) and p.get("inicio") == 1:
             opcoes.insert(0, "Planilha • Lei 4.320/64")
         preferida = None if opcoes[0].startswith("Planilha") else p.get("preferida")
@@ -1035,6 +1038,11 @@ def visualizar(p, k, poder="E"):
         r = f.relatorio(p, k, poder)
     ref, nota, blocos = r
     if not blocos:
+        if "busca_portal" in st.session_state and k in ("rec", "des"):
+            st.info(
+                "Aguardando os primeiros registros do TCE-SP. O relatório abrirá automaticamente."
+            )
+            return
         if k in cenarios.TEMAS and p.get("simulacao"):
             st.info(
                 "Complete as premissas para projetar a receita ou a despesa. O fator histórico e os saldos financeiros são necessários para os cenários completos."
@@ -1116,9 +1124,9 @@ def visualizar(p, k, poder="E"):
         formato = st.selectbox(
             "Formato do PDF",
             ["Anexo completo • MDF 15", "Relatório individual"],
-            index=int(k in ("rec", "des", "educ", "saude", "fundeb", "pessoal")),
+            index=1,
         )
-    acao = acao_pdf()
+    acao = "Visualizar" if not independente else acao_pdf()
     if formato and formato.startswith("Anexo"):
         st.caption(
             "O anexo completo segue a estrutura municipal do MDF. Confira campos vazios e eventuais pendências antes de usar."
@@ -1296,6 +1304,7 @@ def main():
     ss = st.session_state
     user = auth.sessao(ss.get("ticket"))
     if not user:
+        coleta.interromper()
         if "ticket" in ss:
             auth.sair()
         tela_login()
@@ -1316,6 +1325,7 @@ def main():
         )
         st.divider()
         if st.button("Encerrar sessão", width="stretch"):
+            coleta.interromper()
             auth.sair()
         st.markdown(f"[Manual da STN ↗]({f.MDF})")
     st.markdown(
@@ -1534,6 +1544,7 @@ def main():
         else f"{ibge} / {ano} / M{inicio}-{fim}"
     )
     if ss.get("ctx") != ctx:
+        coleta.interromper()
         ss.pop("arquivo_atual", None)
         ss.pop("pdf_atual", None)
         ss.pop("pack", None)
@@ -1543,6 +1554,7 @@ def main():
         if ss.get("pack", {}).get("consultado")
         else "Consultar dados oficiais",
         type="primary",
+        disabled="busca_portal" in ss,
     ):
         with st.spinner(
             "Consultando 12 competências do TCE-SP e verificando as bases disponíveis…"
@@ -1550,66 +1562,47 @@ def main():
             if "pack" in ss:
                 if compativel and not isolado:
                     f.consultar.clear(ibge, ano, bim, "", "B")
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                tarefa = pool.submit(
-                    historico.buscar, MUNICIPIOS[nome]["slug"], nome, ano, fim
-                )
-                novo = carregar(
-                    nome,
-                    ibge,
-                    ano,
-                    bim,
-                    freq,
-                    per,
-                    compativel
-                    and (
-                        not isolado
-                        or (grupo in ("Prefeitura", "Câmara") and isinstance(k, tuple))
-                    ),
-                )
-                if projecao and compativel and not isolado and fim < 12:
+            ss.pop("rgf_lote", None)
+            base = {"ibge": ibge, "ano": ano, "fim": fim, "mun_nome": nome}
+            coleta.iniciar(MUNICIPIOS[nome]["slug"], base, ss.get("pack", {}))
+            novo = carregar(
+                nome,
+                ibge,
+                ano,
+                bim,
+                freq,
+                per,
+                compativel
+                and (
+                    not isolado
+                    or (grupo in ("Prefeitura", "Câmara") and isinstance(k, tuple))
+                ),
+            )
+            if projecao and compativel and not isolado and fim < 12:
+                try:
+                    novo["historico_projecao"] = cenarios.historico(
+                        {**novo, "fim": fim}
+                    )
+                except (requests.RequestException, ValueError, KeyError, TypeError):
+                    novo["avisos"].append(
+                        "Histórico anterior indisponível no Siconfi. Confira as premissas de projeção."
+                    )
+            if not isolado and novo["df_rreo"].empty and inicio == 1:
+                for ref_bim in range(bim - 1, max(0, bim - 3), -1):
                     try:
-                        novo["historico_projecao"] = cenarios.historico(
-                            {**novo, "fim": fim}
-                        )
-                    except (requests.RequestException, ValueError, KeyError, TypeError):
-                        novo["avisos"].append(
-                            "Histórico anterior indisponível no Siconfi. Confira as premissas de projeção."
-                        )
-                if not isolado and novo["df_rreo"].empty and inicio == 1:
-                    for ref_bim in range(bim - 1, max(0, bim - 3), -1):
-                        try:
-                            dados_ref = f.consultar(ibge, ano, ref_bim, "", "B")
-                        except (
-                            requests.RequestException,
-                            ValueError,
-                            TypeError,
-                            KeyError,
-                        ):
-                            break
-                        if not dados_ref.empty:
-                            novo["referencia_anterior"] = (ref_bim, dados_ref)
-                            break
-                if (
-                    not tarefa.done()
-                    and not isolado
-                    and ss.get("criterio_fonte", "Todas as fontes") == "Todas as fontes"
-                ):
-                    with st.empty().container():
-                        historico.resumo({**novo, "inicio": inicio, "fim": fim})
-                novo["tcesp"], novo["anterior"], novo["falhas_csv"] = tarefa.result()
-                novo["consultado"] = True
-            anterior = ss.get("pack", {}).get("tcesp", {})
-            partes = novo["tcesp"]["partes"]
-            status = novo["tcesp"]["status"]
-            for chave, df in anterior.get("partes", {}).items():
-                msg = anterior["status"].get(chave, "")
-                if msg.startswith("Importado") or (
-                    chave not in partes and msg.startswith("CSV")
-                ):
-                    partes[chave] = df
-                    status[chave] = msg
-            novo["tcesp"] = tcesp.montar(partes, status, fim)
+                        dados_ref = f.consultar(ibge, ano, ref_bim, "", "B")
+                    except (
+                        requests.RequestException,
+                        ValueError,
+                        TypeError,
+                        KeyError,
+                    ):
+                        break
+                    if not dados_ref.empty:
+                        novo["referencia_anterior"] = (ref_bim, dados_ref)
+                        break
+            novo.update(base)
+            novo["consultado"] = True
             for key in (
                 "quadros",
                 "rcl_tce",
@@ -1628,6 +1621,8 @@ def main():
         ss.pack = carregar(nome, ibge, ano, bim, freq, per, False)
     p = ss.pack
     p.update(inicio=inicio, fim=fim, perfil=grupo)
+    if "busca_portal" in ss:
+        coleta.acompanhar()
     p.pop("orgao", None)
     p["locais"] = (
         {
@@ -1698,6 +1693,10 @@ def main():
             elif filtro and tcesp.orgaos(p):
                 resultado.warning(
                     f"Nenhum nome encontrado em {grupo} no período. Confira a lista em Isolado por nome."
+                )
+            elif "busca_portal" in ss:
+                resultado.info(
+                    "Aguardando a identificação do órgão nos dados do TCE-SP."
                 )
             elif p.get("consultado"):
                 resultado.warning(

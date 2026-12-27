@@ -2,9 +2,11 @@
 
 import json
 import re
+import threading
+import time
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 
 import pandas as pd
 import requests
@@ -90,16 +92,51 @@ def decodificar(data, tipo, ano, mes):
     return df
 
 
+# Uma fila compartilhada evita rajadas simultâneas de sessões no mesmo servidor.
+_trava = threading.Lock()
+_proxima = 0.0
+_bloqueio = 0.0
+
+
+def espera():
+    return max(0.0, _bloqueio - time.monotonic())
+
+
+def prazo(valor):
+    try:
+        if str(valor).strip().isdigit():
+            return max(1, int(valor))
+        return max(1, parsedate_to_datetime(str(valor)).timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError):
+        return 60
+
+
+def obter(url):
+    global _proxima, _bloqueio
+    with _trava:
+        if espera():
+            return None
+        pausa = _proxima - time.monotonic()
+        if pausa > 0:
+            time.sleep(pausa)
+        _proxima = time.monotonic() + 1.5
+        r = requests.get(
+            url,
+            timeout=(3, 9),
+            headers={"Accept": "application/json, application/xml, text/xml, */*"},
+        )
+        if r.status_code == 429:
+            _bloqueio = time.monotonic() + prazo(r.headers.get("Retry-After"))
+            return None
+        return r
+
+
 def mensal(slug, ano, mes, tipo):
     erros = []
     for host, formato in [(BASE, "json"), (BASE.replace("://", "://www."), "xml")]:
         try:
-            r = requests.get(
-                f"{host}/api/{formato}/{tipo}/{slug}/{ano}/{mes}",
-                timeout=(3, 9),
-                headers={"Accept": "application/json, application/xml, text/xml, */*"},
-            )
-            if r.status_code == 429:
+            r = obter(f"{host}/api/{formato}/{tipo}/{slug}/{ano}/{mes}")
+            if r is None:
                 return None, "Limite de consultas do TCE-SP"
             if r.status_code != 200:
                 erros.append(f"HTTP {r.status_code}")
@@ -142,7 +179,9 @@ def compativel(p):
     )
 
 
-def consultar(slug, ano, fim, anterior=None, *, primeiro=1):
+def consultar(
+    slug, ano, fim, anterior=None, *, primeiro=1, cancelar=None, progresso=None
+):
     if not 1 <= primeiro <= fim <= 12:
         raise ValueError("Intervalo inválido")
     # Uma nova tentativa de pendências conserva os meses já carregados nesta sessão.
@@ -157,19 +196,23 @@ def consultar(slug, ano, fim, anterior=None, *, primeiro=1):
     jobs.sort(
         key=lambda j: status.get(j, "").startswith(("HTTP", "Tempo", "Falha", "Limite"))
     )
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for i in range(0, len(jobs), 4):
-            lote = jobs[i : i + 4]
-            futuros = {j: pool.submit(mensal, slug, ano, *j) for j in lote}
-            for j, futuro in futuros.items():
-                df, msg = futuro.result()
-                status[j] = msg
-                if df is not None:
-                    partes[j] = df
-            if any("Limite de consultas" in status[j] for j in lote):
-                for j in jobs[i + len(lote) :]:
-                    status[j] = "Pendente de nova tentativa"
-                break
+    for i, j in enumerate(jobs):
+        if cancelar and cancelar.is_set():
+            break
+        if espera():
+            for chave in jobs[i:]:
+                status.setdefault(chave, "Na fila • limite do TCE-SP")
+            break
+        df, msg = mensal(slug, ano, *j)
+        status[j] = msg
+        if df is not None:
+            partes[j] = df
+        if progresso:
+            progresso(ano, j, df, msg)
+        if "Limite de consultas" in msg:
+            for chave in jobs[i + 1 :]:
+                status.setdefault(chave, "Na fila • limite do TCE-SP")
+            break
     return montar(partes, status, fim)
 
 
