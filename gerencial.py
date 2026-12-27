@@ -39,6 +39,13 @@ def posicao(v, positivo, negativo):
     return positivo if v > 0 else negativo
 
 
+def subtracao(a, b):
+    if a is None or b is None:
+        return "—"
+    parcela = f"({fmt(b)})" if b < 0 else fmt(b)
+    return f"{fmt(a)} - {parcela}"
+
+
 def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
     saldos = saldos or {}
     if leg is None:
@@ -176,17 +183,18 @@ def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
     orc = f.calc(rec, emp)
     ger = f.calc(rec, liq)
     por_liquidacao = [
-        "Arrecadação menos liquidações",
+        "Receita arrecadada - despesa liquidada",
+        subtracao(rec, liq),
         fmt(ger),
-        posicao(ger, "Cobre as liquidações", "Insuficiente para as liquidações"),
+        posicao(ger, "Superávit", "Déficit"),
     ]
     por_empenho = [
-        "Arrecadação menos empenhos",
+        "Receita arrecadada - despesa empenhada",
+        subtracao(rec, emp),
         fmt(orc),
-        posicao(orc, "Cobre os empenhos", "Empenhos acima da receita"),
+        posicao(orc, "Superávit", "Déficit"),
     ]
     oficial = ger if b < 6 else orc
-    criterio = "liquidações" if b < 6 else "empenhos"
     informado = f.cel(
         s,
         "SuperavitOrcamentarioDemonstrativoSimplificadoBalancoOrcamentario",
@@ -208,15 +216,8 @@ def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
         )
     q4 = (
         "Resultados acumulados do município",
-        ["Critério", "Resultado", "Leitura"],
-        [
-            [
-                "Orçamentário • arrecadação menos " + criterio,
-                fmt(oficial),
-                posicao(oficial, "Superávit", "Déficit"),
-            ],
-            por_empenho if b < 6 else por_liquidacao,
-        ],
+        ["Comparativo", "Cálculo (R$)", "Resultado (R$)", "Situação"],
+        [por_liquidacao, por_empenho] if b < 6 else [por_empenho, por_liquidacao],
         nota,
     )
     rcl = f.cel(f.anexo(d, 3), "RREO3ReceitaCorrenteLiquida", "TOTAL .*")
@@ -226,10 +227,10 @@ def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
             saldos.get("Deduções da RCL 12 meses"),
         )
     if rcl is not None:
-        q4[2].append(["Receita corrente líquida", fmt(rcl), "Últimos 12 meses"])
+        q4[2].append(["Receita corrente líquida", "—", fmt(rcl), "Últimos 12 meses"])
     fluxo = f.calc(rec, pago)
     if fluxo is not None:
-        q4[2].append(["Arrecadação menos pagamentos", fmt(fluxo), "Fluxo do exercício"])
+        q4[2].append(["Receita arrecadada - despesa paga", subtracao(rec, pago), fmt(fluxo), "Fluxo do exercício"])
     caixa = conf.diferenca(
         conf.soma(
             saldos.get("Saldo financeiro inicial"),
@@ -240,7 +241,7 @@ def quadros(d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None):
         saldos.get("Saídas adicionais inclusive RP"),
     )
     if caixa is not None:
-        q4[2].append(["Saldo financeiro final", fmt(caixa), "Com fluxos adicionais"])
+        q4[2].append(["Saldo financeiro final", "—", fmt(caixa), "Com fluxos adicionais"])
     limites = []
     divergencias = []
     if ano is None and "exercicio" in d and not d.empty:
@@ -594,7 +595,9 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             y -= 7
             larguras = [1] * len(cols)
             if titulo.startswith("Resultados acumulados"):
-                larguras = [2.4, 1, 1.9]
+                larguras = [2.4, 2, 1.2, 1.4]
+            elif titulo == "Saldos do recorte":
+                larguras = [2.35, 1.95, 1, .85, 1, .95]
             elif cols[0] in ("Indicador", "Tipo", "Controle"):
                 larguras[0] = 1.6
                 larguras[-1] = 1.45
@@ -1236,8 +1239,8 @@ def analise_recorte(p, municipal=None, referencia=None):
     ]
     saldos = []
     for nome, x, y in [
-        ("Receita menos empenhos", nomes[0], "Empenhada"),
-        ("Receita menos liquidações", nomes[0], "Liquidada"),
+        ("Receita arrecadada - despesa empenhada", nomes[0], "Empenhada"),
+        ("Receita arrecadada - despesa liquidada", nomes[0], "Liquidada"),
         ("A liquidar", "Empenhada", "Liquidada"),
         ("Liquidado a pagar", "Liquidada", "Paga"),
     ]:
@@ -1257,7 +1260,8 @@ def analise_recorte(p, municipal=None, referencia=None):
                 return posicao(valor, "Superávit", "Déficit")
             return "Conferir" if valor < 0 else "Saldo" if valor > 0 else "Sem saldo"
 
-        saldos.append([nome, fmt(atual), ler(atual), fmt(futuro), ler(futuro)])
+        calculo = subtracao(v.get(x), v.get(y)) if atual is not None else "—"
+        saldos.append([nome, calculo, fmt(atual), ler(atual), fmt(futuro), ler(futuro)])
     obs = (
         "Projeção pela média de janeiro até o mês final. Sem série completa, a estimativa fica em branco."
         if p["fim"] < 12
@@ -1269,7 +1273,7 @@ def analise_recorte(p, municipal=None, referencia=None):
     pagina.append(
         (
             "Saldos do recorte",
-            ["Comparativo", "Acumulado", "Situação", "Até 31/12", "Situação anual"],
+            ["Comparativo", "Cálculo (R$)", "Acumulado", "Situação", "Até 31/12", "Situação anual"],
             saldos,
             obs,
         )

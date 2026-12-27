@@ -5,6 +5,11 @@ import pypdfium2 as pdfium
 
 
 class Gerencial(unittest.TestCase):
+    def test_subtracao(self):
+        self.assertEqual(g.subtracao(15, None), "—")
+        self.assertEqual(g.subtracao(15, 0), "15,00 - 0,00")
+        self.assertEqual(g.subtracao(15, -3), "15,00 - (-3,00)")
+
     def test_criterio_e_pdf(self):
         d = pd.DataFrame(
             [
@@ -32,7 +37,10 @@ class Gerencial(unittest.TestCase):
         )
         for b, esperado in [(5, "15,00"), (6, "-10,00")]:
             q = g.quadros(d, pd.DataFrame(), b, None)
-            self.assertEqual(q[0][3][2][0][1], esperado)
+            linhas = q[0][3][2]
+            self.assertEqual(linhas[0][2], esperado)
+            self.assertIn(["Receita arrecadada - despesa liquidada", "100,00 - 85,00", "15,00", "Superávit"], linhas)
+            self.assertIn(["Receita arrecadada - despesa empenhada", "100,00 - 110,00", "-10,00", "Déficit"], linhas)
             self.assertEqual(q[1][0][2][2][-1], "Sem apuração")
             self.assertEqual(q[0][2][2][-1][-1], "—")
             with pdfium.PdfDocument(g.pdf("Teste", 2026, b, q)) as doc:
@@ -98,7 +106,9 @@ class Recorte(unittest.TestCase):
             self.assertEqual(proj["Empenhada"], 12 * (valor - 10))
             self.assertEqual(m["Liquidada"], 40)
             self.assertEqual(m["Paga"], 25)
-            self.assertEqual(g.analise_recorte(self.p)[0][1][2][0][1], "30,00")
+            comparativos = g.analise_recorte(self.p)[0][1][2]
+            self.assertEqual(comparativos[0][2], "30,00")
+            self.assertEqual(comparativos[1][1], f"{valor * 3},00 - 120,00")
 
     def test_sem_rateio(self):
         self.p["filtro_fonte"] = ("Fonte de recurso", "02")
