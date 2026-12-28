@@ -282,6 +282,31 @@ def preparar(p):
 
 
 def relatorio(p, k):
+    if p.get("filtro_fonte"):
+        import gerencial
+        import fechamento
+        import analises
+        titulo = "Simulação • " + (p.get("orgao") or "Consolidado") + " • " + " ".join(p["filtro_fonte"])
+        if k == "pfin":
+            return titulo, "A liquidez exige saldos financeiros da mesma fonte.", []
+        valores, _, completos, aviso = gerencial.recortar(p)
+        chave = "Receita arrecadada" if k == "prec" else "Empenhada"
+        if chave not in completos or p["inicio"] != 1:
+            return titulo, aviso, []
+        mes = p["fim"]
+        taxa = p["taxa_cenario"]
+        rec = valores[chave] if k == "prec" else None
+        emp = valores[chave] if k == "pdes" else None
+        hist = fechamento.faltantes(p).get(chave) if rec is not None and mes < 12 else None
+        anual = (fechamento.ap.projetar(rec, hist, taxa, mes) if hist is not None
+                 else analises.anual(rec, mes, taxa))
+        nome, cols, rows, nota = fechamento.projecoes(
+            mes, valores.get("Dotação atualizada") if emp is not None else None, emp,
+            anual, rec, valores.get("Previsão atualizada"), taxa, hist, p["ano"])
+        if mes == 12:
+            rows = [rows[0 if rec is not None else 1]]
+        return titulo, nota + " " + aviso, [(nome, pd.DataFrame(rows, columns=cols))]
+
     calculos, taxa, origem, campos = p["simulacao"]
     labels = [
         "Previsão de receita",
@@ -348,4 +373,21 @@ def relatorio(p, k):
                     ),
                 )
             )
+    if k in ("prec", "pdes") and p["fim"] < 12:
+        import fechamento
+        import analises
+        for dados, nome in zip(campos, ("Geral", "Tesouro")):
+            prev, rec, hist, dot, emp = dados[:5]
+            if (rec if k == "prec" else emp) is None:
+                continue
+            if k == "prec":
+                dot = emp = None
+            else:
+                rec = hist = None
+            anual = (fechamento.ap.projetar(rec, hist, taxa, p["fim"]) if hist is not None
+                     else analises.anual(rec, p["fim"], taxa))
+            _, cols, rows, _ = fechamento.projecoes(
+                p["fim"], dot, emp, anual, rec, prev, taxa, hist, p["ano"])
+            blocos.append(("Projeções por método • " + nome, pd.DataFrame(rows, columns=cols)))
+        nota += " R2 usa a média do ano sem inflação. D1 usa a dotação mensal e D2 a média empenhada."
     return "Simulação gerencial • " + p.get("orgao", "Município"), nota, blocos

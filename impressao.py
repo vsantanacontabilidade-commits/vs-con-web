@@ -23,6 +23,8 @@ from marca import LOGO
 
 
 def numero(x):
+    if isinstance(x, str):
+        return x
     return "—" if pd.isna(x) else f"{x:,.2f}".translate(str.maketrans(",.", ".,"))
 
 

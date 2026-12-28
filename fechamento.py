@@ -93,6 +93,18 @@ def cenarios_despesa(mes, dotacao, empenhado, receita):
     return saida
 
 
+def receita_media(realizada, mes):
+    """Retorna parcela restante e fechamento. Arredonda apenas a parcela final."""
+    from decimal import Decimal, ROUND_HALF_UP
+    if not 1 <= mes <= 12:
+        raise ValueError("Mês inválido")
+    if realizada is None:
+        return None, None
+    base = Decimal(str(realizada))
+    futuro = (base * (12 - mes) / mes).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+    return float(futuro), float(base + futuro)
+
+
 def projecoes(
     mes, dotacao, empenhado, receita, realizada, previsao, taxa, historico, ano
 ):
@@ -101,63 +113,58 @@ def projecoes(
             return "Pendente"
         return positivo if v > 0 else negativo if v < 0 else "Equilíbrio"
 
-    diferenca = f.calc(receita, previsao)
-    linhas = [
-        [
-            "Arrecadação",
-            fmt(receita),
-            fmt(realizada),
-            fmt(f.calc(receita, realizada)),
-            situacao(diferenca, "Excesso", "Frustração"),
-        ]
-    ]
-    if mes == 12:
-        nota = "Exercício encerrado. Valores realizados até dezembro."
-    else:
-        periodo = "dezembro" if mes == 11 else ap.MESES[mes] + " a dezembro"
-        origem = (
-            f"R$ {fmt(historico)} de {periodo}/{ano-1}"
-            if historico is not None and ano
-            else "média mensal do ano atual × meses restantes"
-        )
-        nota = f"Receita futura = {origem}, com correção de {fmt(taxa)}%. "
-        nota += f"Novos empenhos = dotação atualizada ÷ 12 × {12-mes} ou empenhado ÷ {mes} × {12-mes}. Sem correção da despesa. "
-    for nome, novos, total, saldo in cenarios_despesa(mes, dotacao, empenhado, receita):
-        metodo = nome.lower() if mes < 12 else "realizado"
-        delta = f.calc(total, dotacao)
-        linhas.append(
-            [
-                "Empenhos • " + metodo,
-                fmt(total),
-                fmt(empenhado),
-                fmt(novos),
-                (
-                    situacao(delta, "Acima da dotação", "Abaixo da dotação")
-                    if delta != 0
-                    else "Na dotação"
-                ),
-            ]
-        )
-        linhas.append(
-            [
-                "Resultado • " + metodo,
-                fmt(saldo),
-                fmt(f.calc(realizada, empenhado)),
-                fmt(f.calc(f.calc(receita, realizada), novos)),
-                situacao(saldo, "Superávit", "Déficit"),
-            ]
-        )
-        if mes == 12:
-            break
-    if mes < 12:
-        nota += " Cada resultado é a arrecadação menos os empenhos do cenário. Os cenários são alternativos."
-    if dotacao is not None:
-        nota += f" Dotação atualizada de R$ {fmt(dotacao)}."
+    aberto = mes < 12
+    linhas, notas = [], []
+    receitas = []
+    if realizada is not None:
+        if aberto:
+            origem = "Histórico" if historico is not None else "Média corrigida"
+            receitas = [(f"R1 • {origem}", receita),
+                        ("R2 • Média simples", receita_media(realizada, mes)[1])]
+            base = (f"R$ {fmt(historico)} dos meses equivalentes de {ano-1}"
+                    if historico is not None and ano else "média atual × meses restantes, sem histórico completo")
+            notas.append(f"R1 • {base}, com correção de {fmt(taxa)}%. R2 • Arrecadado ÷ {mes} × {12-mes}, sem correção.")
+        else:
+            receitas = [("Arrecadação", realizada)]
+        for nome, anual in receitas:
+            delta = f.calc(anual, previsao)
+            leitura = situacao(delta, "Excesso", "Frustração")
+            linhas.append([nome, fmt(anual), fmt(realizada), fmt(f.calc(anual, realizada)), leitura])
+            if delta is not None:
+                notas.append(f"{nome.split(' • ')[0]} • {leitura} de R$ {fmt(abs(delta))} frente à previsão.")
+        if previsao is None:
+            notas.append("Sem previsão para comparar com a arrecadação.")
+        else:
+            notas.append(f"Previsão de R$ {fmt(previsao)}.")
+    if empenhado is not None:
+        despesas = cenarios_despesa(mes, dotacao, empenhado, receita)
+        if aberto:
+            notas.append(f"D1 • Dotação ÷ 12 × {12-mes}. D2 • Empenhado ÷ {mes} × {12-mes}.")
+        else:
+            despesas = despesas[:1]
+        for d, (_, novos, total, _) in enumerate(despesas, 1):
+            nome = ("D1 • Dotação" if d == 1 else "D2 • Média empenhada") if aberto else "Empenhos"
+            delta = f.calc(total, dotacao)
+            leitura = "Na dotação" if delta == 0 else situacao(delta, "Acima da dotação", "Abaixo da dotação")
+            linhas.append([nome, fmt(total), fmt(empenhado), fmt(novos), leitura])
+        if dotacao is not None:
+            notas.append(f"Dotação atualizada de R$ {fmt(dotacao)}.")
+        else:
+            notas.append("Sem dotação atualizada na seleção.")
+        atual = f.calc(realizada, empenhado)
+        for r, (_, anual) in enumerate(receitas, 1):
+            for d, (_, novos, total, _) in enumerate(despesas, 1):
+                saldo = f.calc(anual, total)
+                nome = f"Resultado • R{r} - D{d}" if aberto else "Resultado"
+                linhas.append([nome, fmt(saldo), fmt(atual), fmt(f.calc(saldo, atual)),
+                               situacao(saldo, "Superávit", "Déficit")])
+    if not linhas:
+        linhas.append(["Execução incompleta", "—", "—", "—", "Pendente"])
     return (
-        "Projeções para 31/12" if mes < 12 else "Encerramento em 31/12",
+        "Projeções para 31/12" if aberto else "Encerramento em 31/12",
         ["Indicador", "Até 31/12", "Acumulado", "Meses em aberto", "Leitura"],
         linhas,
-        nota,
+        " ".join(notas),
     )
 
 

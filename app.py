@@ -887,6 +887,8 @@ def filtrar_fonte(p, k, modo=None):
     if modo not in fr.CAMPOS:
         return p
     temas = k if isinstance(k, tuple) else (k,)
+    if set(temas).intersection({"prec", "pdes"}):
+        temas = (*temas, "rec", "des")
     fontes = {}
     msc = (
         matriz.recorte(p, p["fim"])
@@ -1238,7 +1240,7 @@ def visualizar(p, k, poder="E"):
                 if independente
                 else (
                     f"M{p['inicio']:02d}_M{p['fim']:02d}"
-                    if "inicio" in p and k in ("rec", "des")
+                    if "inicio" in p and k in ("rec", "des", "prec", "pdes")
                     else f"B{p['bimestre']}"
                 )
             )
@@ -1901,7 +1903,7 @@ def main():
             return
         p = {**p, "orgao": orgao, "locais": {}}
     if (
-        curto
+        (curto or projecao)
         and not arquivos
         and p.get("consultado")
         and (not p.get("orgao") or tcesp.categoria(p["orgao"]) == "Câmara")
@@ -1922,11 +1924,18 @@ def main():
             consulta = (
                 filtrar_fonte(p, k, criterio)
                 if execucao
-                and {"rec", "des", "emendas"}.intersection(
+                and {"rec", "des", "emendas", "prec", "pdes"}.intersection(
                     k if isinstance(k, tuple) else [k]
                 )
                 else p
             )
+            if consulta is not None and projecao and consulta.get("filtro_fonte"):
+                if inicio != 1:
+                    st.warning("Para projetar por fonte, escolha janeiro como mês inicial.")
+                    return
+                consulta = matriz.selecao(consulta)
+                taxa, _ = an.parametros(consulta)
+                consulta = dict(consulta, taxa_cenario=taxa, simulacao="fonte")
             if consulta is not None and projecao and not consulta.get("filtro_fonte"):
                 if inicio != 1 and not isinstance(k, tuple):
                     st.warning("Para projetar até 31/12, use janeiro como mês inicial.")

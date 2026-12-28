@@ -500,6 +500,10 @@ def quadros(
 def ordenar(q):
     receita, despesa, restos, resultado = q[0]
     limites, metas, projecoes = q[1]
+    if projecoes[0].startswith("Projeções para"):
+        # No resumo municipal de duas páginas, os saldos cruzados ficam no quadro avulso.
+        t, c, rows, nota = projecoes
+        projecoes = t, c, [r for r in rows if not r[0].startswith("Resultado")], nota
     return [[resultado, metas, projecoes, restos], [limites, receita, despesa]]
 
 
@@ -622,7 +626,9 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             texto(31, y, titulo, 13, verde, True, largura=w - 62)
             y -= 7
             larguras = [1] * len(cols)
-            if titulo.startswith("Minuta para"):
+            if titulo.startswith("Projeções para"):
+                larguras = [1.5, 1, 1, 1, 1.1]
+            elif titulo.startswith("Minuta para"):
                 larguras = [1, 3.3]
             elif titulo.startswith("Alertas preventivos"):
                 larguras = [1.25, 1.7, 2.6]
@@ -1586,16 +1592,15 @@ def analise_recorte(p, municipal=None, referencia=None):
     if (
         p["inicio"] == 1
         and p["fim"] < 12
-        and "Empenhada" in proj
-        and perfil != "Câmara"
+        and ("Empenhada" in proj or (nomes[0] in proj and perfil != "Câmara"))
     ):
         pagina.append(
             fechamento.projecoes(
                 p["fim"],
                 v.get("Dotação atualizada"),
-                v["Empenhada"],
-                proj.get(nomes[0]),
-                v.get(nomes[0]),
+                v.get("Empenhada") if "Empenhada" in proj else None,
+                proj.get(nomes[0]) if perfil != "Câmara" else None,
+                v.get(nomes[0]) if nomes[0] in proj and perfil != "Câmara" else None,
                 v.get("Previsão atualizada"),
                 taxa,
                 base_hist,
