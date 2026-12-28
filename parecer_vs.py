@@ -185,14 +185,15 @@ def minuta(p,paginas,alertas,parecer,tc):
                 elif titulo.startswith("Projeções para") and r[0].startswith("Resultado") and r[-1]=="Superávit":
                     favor.append(f"{r[0]} • superávit projetado de R$ {r[1]}.")
                 elif titulo.startswith("Resultados acumulados") and r[0].startswith("Receita arrecadada -") and r[2]!="—":
-                    contexto.append(f"{r[0]} = R$ {r[2]}.")
+                    if not r[2].startswith("-"):
+                        contexto.append(f"{r[0]} = R$ {r[2]}.")
             if cols[0]=="Execução":
                 contexto.extend(f"{r[0]} no recorte, R$ {r[3]}." for r in rows if r[3]!="—")
                 if "incomplet" in nota or "Sem projeção" in nota:
                     pend.append("Conferir a cobertura da execução antes de extrapolar os saldos.")
     for tema, frase in parecer[2]:
         if tema=="Referência fiscal" or tema.startswith("Comparativo •"):
-            contexto.append(frase)
+            contexto.append((tema.split(" • ")[-1]+" • " if tema.startswith("Comparativo") else "")+frase.rstrip(".")+".")
     for assunto,motivo,acao in alertas[2]:
         if assunto=="Acompanhamento":
             continue
@@ -200,7 +201,12 @@ def minuta(p,paginas,alertas,parecer,tc):
             itens=alertas[3].split("Pendências • ")[-1].rstrip(".").split(", ")
             pend.extend(", ".join(itens[i:i+3])+"." for i in range(0,len(itens),3))
         else:
-            contra.append(f"{assunto} • {motivo}.")
+            if "diverg" in motivo.lower() or "menos RREO" in motivo or "meta anual" in motivo:
+                pend.append(f"{assunto} • {motivo}.")
+            elif assunto=="Despesa empenhada" and motivo.startswith("Saldo de R$ -"):
+                contra.append("A arrecadação ficou R$ "+motivo.split("-")[-1]+" abaixo dos empenhos.")
+            else:
+                contra.append(f"{assunto} • {motivo}.")
         acoes.append(acao)
     for mes,org,proc,inc,sit,doc in tc[2]:
         if sit=="Pendente":
@@ -213,12 +219,50 @@ def minuta(p,paginas,alertas,parecer,tc):
         pend.append("Cobertura parcial do TCESP. Conferir o histórico do órgão e as respostas ao Tribunal.")
     if not acoes:
         acoes.append("Revisar as metas na próxima competência e conferir a documentação do órgão.")
-    linhas=[["Assunto",parecer[2][0][1]],["Base","Lei 4.320/1964, LC 101/2000 e CF/88. Dados disponíveis do TCESP, Siconfi e complementos do recorte."]]
+    periodo = MESES[p["fim"]-1].capitalize() + " de " + str(p["ano"])
+    recorte = parecer[2][0][1]
+    linhas=[["Assunto",periodo+" • "+recorte],
+            ["Base","A análise da execução orçamentária e fiscal segue as disposições da Lei nº 4.320/1964, da Lei Complementar nº 101/2000 e da Constituição Federal. Foram considerados os dados disponíveis do TCE-SP, do Siconfi e dos documentos complementares."]]
+    for pagina in paginas:
+        for titulo,cols,rows,nota in pagina:
+            if titulo.startswith("Restos a pagar por fonte") and rows[0][0]=="Sem abertura":
+                pend.append(titulo+". Falta a discriminação dos saldos e movimentos.")
+            if titulo.startswith("Impostos e transferências") and "—" in rows[-1]:
+                pend.append(titulo+". Conferir rubricas sem previsão ou arrecadação identificada.")
+            if titulo.startswith("Despesas por fonte •") and rows[0][0]=="Sem abertura":
+                pend.append(titulo+". Falta a classificação da despesa.")
+            if titulo.startswith("Resultados fiscais sem RPPS"):
+                for r in rows:
+                    if r[1]!="—":
+                        contexto.append(f"{r[0]} de R$ {r[1]}"+(f", frente à meta anual de R$ {r[2]}." if r[2]!="—" else "."))
+            if titulo.startswith("Despesas por exercício • Prefeitura") and len(rows)==2:
+                from decimal import Decimal
+                def valor(x):
+                    return Decimal(x.replace(".","").replace(",","."))
+                from conferencia import numero
+                for i,etapa in [(2,"empenhos"),(3,"liquidações"),(4,"pagamentos")]:
+                    dif=valor(rows[1][i])-valor(rows[0][i])
+                    sentido="aumento" if dif>0 else "redução" if dif<0 else "variação"
+                    contexto.append(f"Prefeitura • {sentido} de R$ {numero(abs(dif))} nos {etapa}." if i!=3 else f"Prefeitura • {sentido} de R$ {numero(abs(dif))} nas liquidações.")
+            if titulo.startswith("Despesas por exercício") and "—" in rows[0]:
+                pend.append("Despesa de "+rows[0][0]+" sem série completa para comparação.")
+            if titulo.startswith("Resultados acumulados"):
+                saldos={r[0].split()[-1]:r[2] for r in rows if r[0].startswith("Receita arrecadada -") and r[2]!="—"}
+                if saldos.get("empenhada","").startswith("-") and "liquidada" in saldos and not saldos["liquidada"].startswith("-"):
+                    contexto.insert(0,"A receita cobre as liquidações, mas os empenhos excedem a arrecadação em R$ "+saldos["empenhada"][1:]+". A diferença decorre de compromissos ainda não liquidados.")
+                    acoes.insert(0,"Revisar os empenhos a liquidar e compatibilizar novas contratações com a receita esperada até dezembro.")
+    cenarios=[x for x in contra if x.startswith("Resultado • R") and "Déficit de R$ " in x]
+    if len(cenarios)==4:
+        valores=sorted((x.split("R$ ")[-1].rstrip(".") for x in cenarios),key=lambda v:float(v.replace(".","").replace(",",".")))
+        contra=[x for x in contra if x not in cenarios]
+        contra.append(f"Os quatro cenários de encerramento apontam déficit entre R$ {valores[0]} e R$ {valores[-1]}.")
+    if any("fonte" in x for x in pend):
+        acoes.append("Conferir os balancetes por fonte e os saldos de restos a pagar antes de fechar a análise.")
     if p.get("orgao") or p.get("filtro_fonte"):
         linhas.append(["Abrangência","Limites e repasses são referências do ente ou Poder, sem rateio pela fonte."])
     for nome,lista in [("Execução e cenários",contexto),("Situações favoráveis",favor or ["Sem evidência suficiente para destacar situação favorável."]),("Situações desfavoráveis",contra or ["Sem ocorrência desfavorável nos testes concluídos."]),("A conferir",pend),("Recomendações",acoes)]:
         linhas.extend([nome,item] for item in dict.fromkeys(lista))
-    linhas.extend([["Emissão",f"{p['mun_nome']}, {hoje.day} de {MESES[hoje.month-1]} de {hoje.year}."],["Responsável","VS SANTANA CONTABILIDADE LTDA"]])
+    linhas.extend([["Emissão",f"Araçoiaba da Serra, {hoje.day} de {MESES[hoje.month-1]} de {hoje.year}."],["Responsável","VS SANTANA CONTABILIDADE LTDA"]])
     return "Minuta para revisão do contador • Parecer técnico",["Tema","Análise"],linhas,"Posição na data da consulta. As projeções não confirmam o resultado do exercício. Verificar os documentos e a cobertura dos alertas."
 
 
@@ -250,15 +294,18 @@ def word(nome, quadros):
     anterior=None
     for tema,valor in quadros[0][2]:
         if tema=="Assunto":
-            par("Assunto • Acompanhamento da execução orçamentária e fiscal")
+            par("Assunto • Acompanhamento da execução orçamentária e fiscal",0,True)
             par(valor)
         elif tema=="Emissão":
             par(quadros[0][3])
-            par(valor,2)
+            doc.paragraphs[-1].paragraph_format.keep_with_next=True
+            par(valor,0)
             doc.paragraphs[-1].paragraph_format.keep_with_next=True
         elif tema=="Responsável":
             par(valor,1)
         else:
+            if tema=="Situações desfavoráveis" and len(quadros[0][2])>24 and tema!=anterior:
+                doc.add_page_break()
             if tema!=anterior and tema!="Base":
                 par(tema,0,True)
             par(valor)

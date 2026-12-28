@@ -426,6 +426,8 @@ def incluir(p, paginas, titulos, d=None):
     alertas, parecer = avaliar(paginas, comp, periodo)
     import parecer_vs
     tc = parecer_vs.painel(p)
+    import roteiro_vs
+    roteiro_vs.aplicar(p,paginas,titulos,d)
     texto = parecer_vs.minuta(p, paginas, alertas, parecer, tc)
     paginas.append([texto, alertas, tc, comp])
     titulos.append("Parecer técnico • minuta")

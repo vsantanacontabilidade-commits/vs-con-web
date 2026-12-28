@@ -576,7 +576,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 bloco = rows[n : n + tamanho]
                 custo = (
                     34
-                    + 15 * (1 + len(bloco))
+                    + (13 if secao in ("Receitas","Despesas") else 15) * (1 + len(bloco))
                     + 12 * len(simpleSplit(nota, "Helvetica", 10, w - 64))
                 )
                 if atual and custo > livre:
@@ -626,7 +626,11 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             texto(31, y, titulo, 13, verde, True, largura=w - 62)
             y -= 7
             larguras = [1] * len(cols)
-            if titulo.startswith("Projeções para"):
+            if titulo.startswith("Impostos e transferências"):
+                larguras = [1.28]+[1]*(len(cols)-1)
+            elif titulo.startswith("Restos a pagar por fonte"):
+                larguras = [1,1,1.15,1,1,1]
+            elif titulo.startswith("Projeções para"):
                 larguras = [1.5, 1, 1, 1, 1.1]
             elif titulo.startswith("Minuta para"):
                 larguras = [1, 3.3]
@@ -1045,28 +1049,24 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         key="saida_" + str((ibge, ano, b, titulos)),
     )
     if selecao == "Relatório resumido":
-        resumo = an.sintese(paginas)
-        if not recorte and paginas[0][0][0].startswith("Movimentos mensais"):
-            resumo = paginas[0] + resumo
-        if preventivo:
-            if len(preventivo)>2 and preventivo[2][0].startswith("TCESP"):
-                resumo.append(preventivo[2])
-            resumo = resumo + [
-                (
-                    preventivo[1][0],
-                    preventivo[1][1],
-                    preventivo[1][2][:3],
-                    "Principais ocorrências. Consulte a minuta para ver todos os alertas.",
-                )
-            ]
-        exportar = {"Resumo gerencial": resumo}
+        iniciais = ("Receitas", "Despesas", "Despesas por fonte", "Restos a pagar")
+        exportar = {k:opcoes[k] for k in iniciais if k in opcoes}
+        resumo = [q for q in an.sintese(paginas)
+                  if not q[0].startswith("Divergências entre MSC")]
+        if resumo:
+            exportar["Indicadores e análise"] = resumo
+    elif selecao == "Parecer técnico • minuta":
+        exportar = {selecao: preventivo[:1]}
     elif selecao in quadros_avulsos:
         titulo, quadro = quadros_avulsos[selecao]
         exportar = {titulo: [quadro]}
     else:
         exportar = (
-            opcoes if selecao == "Relatório completo" else {selecao: opcoes[selecao]}
+            {k:[q for q in pg if not q[0].startswith("Divergências entre MSC")]
+             for k,pg in opcoes.items() if k != "Parecer técnico • minuta"}
+            if selecao == "Relatório completo" else {selecao: opcoes[selecao]}
         )
+    exportar = {k:v for k,v in exportar.items() if v}
     if metodo:
         metodologia = an.metodologia()
         if recorte and recorte.get("orgao"):
