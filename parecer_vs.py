@@ -263,7 +263,7 @@ def minuta(p,paginas,alertas,parecer,tc):
     for nome,lista in [("Execução e cenários",contexto),("Situações favoráveis",favor or ["Sem evidência suficiente para destacar situação favorável."]),("Situações desfavoráveis",contra or ["Sem ocorrência desfavorável nos testes concluídos."]),("A conferir",pend),("Recomendações",acoes)]:
         linhas.extend([nome,item] for item in dict.fromkeys(lista))
     linhas.extend([["Emissão",f"Araçoiaba da Serra, {hoje.day} de {MESES[hoje.month-1]} de {hoje.year}."],["Responsável","VS SANTANA CONTABILIDADE LTDA"]])
-    return "Minuta para revisão do contador • Parecer técnico",["Tema","Análise"],linhas,"Posição na data da consulta. As projeções não confirmam o resultado do exercício. Verificar os documentos e a cobertura dos alertas."
+    return "Minuta para revisão do contador • Parecer técnico",["Tema","Análise"],linhas,""
 
 
 def word(nome, quadros):
@@ -278,7 +278,7 @@ def word(nome, quadros):
     normal_style=doc.styles['Normal']
     normal_style.font.name="Times New Roman"
     normal_style.font.size=Pt(12)
-    normal_style.paragraph_format.space_after=Pt(5)
+    normal_style.paragraph_format.space_after=Pt(2)
     sec.footer.paragraphs[0].text="VS Con    •    Minuta para revisão contábil"
     def par(texto,alinha=0,destaque=False):
         p=doc.add_paragraph()
@@ -297,17 +297,20 @@ def word(nome, quadros):
             par("Assunto • Acompanhamento da execução orçamentária e fiscal",0,True)
             par(valor)
         elif tema=="Emissão":
-            par(quadros[0][3])
-            doc.paragraphs[-1].paragraph_format.keep_with_next=True
             par(valor,0)
+            doc.paragraphs[-1].paragraph_format.space_before=Pt(20)
+            doc.paragraphs[-1].paragraph_format.space_after=Pt(0)
             doc.paragraphs[-1].paragraph_format.keep_with_next=True
         elif tema=="Responsável":
             par(valor,1)
+            doc.paragraphs[-1].paragraph_format.space_before=Cm(3.5)
+            doc.paragraphs[-1].runs[0].bold=True
         else:
             if tema=="Situações desfavoráveis" and len(quadros[0][2])>24 and tema!=anterior:
                 doc.add_page_break()
             if tema!=anterior and tema!="Base":
                 par(tema,0,True)
+                doc.paragraphs[-1].paragraph_format.space_before=Pt(13)
             par(valor)
         anterior=tema
     buf=io.BytesIO()

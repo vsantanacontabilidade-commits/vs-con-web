@@ -518,34 +518,63 @@ def incluir_parecer(exportar, selecao, preventivo):
         exportar[SECAO_PARECER] = [preventivo[0]]
 
 
+def avancos_parecer(linhas):
+    """Distância em pontos entre as linhas de base do parecer."""
+    for i, (estilo, _) in enumerate(linhas):
+        if i == 0:
+            yield 0
+        elif estilo == "assinatura":
+            yield 3.5 * 72 / 2.54
+        elif i + 1 < len(linhas) and linhas[i+1][0] == "assinatura":
+            yield 32
+        elif estilo == "titulo":
+            yield 27
+        elif linhas[i-1][0] == "titulo":
+            yield 16
+        else:
+            yield 13.5
+
+
 def paginas_parecer(quadro, largura):
-    """Quebra parágrafos sem reduzir a fonte nem separar a data da assinatura."""
-    _, _, linhas, nota = quadro
-    paginas = []
-    pagina = []
+    """Reserva o espaço de assinatura e mantém a data junto da empresa."""
+    _, _, linhas, _ = quadro
+    paginas, pagina = [], []
     anterior = None
+    def cabe(itens):
+        return len(itens) <= 27 and sum(avancos_parecer(itens)) <= 456
+
     for tema, texto in linhas:
         if tema == "Responsável":
             continue
         if tema == "Emissão":
             empresa = next((v for k, v in linhas if k == "Responsável"), "")
-            bloco = [("nota", s) for s in simpleSplit(nota, "Helvetica", 10, largura)]
-            bloco += [("texto", texto), ("assinatura", empresa)]
-        else:
-            titulo = "Objeto da análise" if tema == "Assunto" else tema
-            bloco = [] if tema == "Base" or tema == anterior else [("titulo", titulo)]
-            bloco += [("texto", s) for s in simpleSplit(texto, "Helvetica", 11, largura)]
-        if pagina and (len(pagina) + len(bloco) > 27 or
+            bloco = [("texto", texto), ("assinatura", empresa)]
+            if not cabe(pagina + bloco):
+                # Leva as últimas recomendações para a folha de assinatura.
+                corte = next((i for i in range(len(pagina)-1,0,-1)
+                              if pagina[i][0]=="titulo" and cabe(pagina[i:]+bloco)),None)
+                if corte is None:
+                    corte = max(1,len(pagina)-4)
+                    pagina.insert(corte,("titulo", (anterior or "Parecer")+" • continuação"))
+                paginas.append(pagina[:corte])
+                pagina=pagina[corte:]
+            pagina.extend(bloco)
+            continue
+        titulo = "Objeto da análise" if tema == "Assunto" else tema
+        bloco = [] if tema == "Base" or tema == anterior else [("titulo", titulo)]
+        bloco += [("texto", s) for s in simpleSplit(texto, "Helvetica", 11, largura)]
+        if pagina and (not cabe(pagina+bloco) or
                        (tema == "Situações desfavoráveis" and tema != anterior
                         and len(pagina) >= 17)):
             paginas.append(pagina)
             pagina = []
             if tema == anterior:
                 bloco.insert(0, ("titulo", tema + " • continuação"))
-        while len(bloco) > 27:
-            paginas.append(bloco[:27])
-            bloco = bloco[27:]
-        pagina.extend(bloco)
+        for item in bloco:
+            if not cabe(pagina+[item]):
+                paginas.append(pagina)
+                pagina=[("titulo",titulo+" • continuação")]
+            pagina.append(item)
         anterior = tema
     return paginas + ([pagina] if pagina else [])
 
@@ -661,11 +690,16 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         texto(w - 31, h - 51, f"{i + 1}  /  {len(folhas)}", 11, "#ffffff", False, True)
         y = h - 94
         if secao == SECAO_PARECER:
-            for estilo, linha in quadros_pagina:
+            for (estilo, linha), espaco in zip(quadros_pagina, avancos_parecer(quadros_pagina)):
+                y -= espaco
+                if estilo == "assinatura":
+                    doc.setFont("Helvetica-Bold", 11)
+                    doc.setFillColor(HexColor(azul))
+                    doc.drawCentredString(w/2, y, linha)
+                    continue
                 destaque = estilo in ("titulo", "assinatura")
                 tamanho = {"titulo": 12, "nota": 10}.get(estilo, 11)
                 texto(32, y, linha, tamanho, verde if destaque else azul, destaque, largura=w-64)
-                y -= 17
             quadros_pagina = []
         linhas = sum(len(rows) + 1 for _, _, rows, _ in quadros_pagina)
         notas = sum(
@@ -1168,10 +1202,15 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                 anterior = None
                 for tema, valor in pagina[0][2]:
                     if tema != anterior and tema not in ("Base", "Emissão", "Responsável"):
+                        if anterior is not None:
+                            st.space("medium")
                         st.markdown("#### " + tema)
+                    if tema == "Emissão":
+                        st.space("large")
+                    if tema == "Responsável":
+                        st.space(132)
                     st.write(valor)
                     anterior = tema
-                st.caption(pagina[0][3])
                 continue
             with st.expander(secao, expanded=i == 0 or secao == "Metodologia"):
                 for titulo, cols, rows, nota in pagina:
