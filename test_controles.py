@@ -96,7 +96,11 @@ class Testes(unittest.TestCase):
                 p, pd.DataFrame(), pd.DataFrame(), None, pd.DataFrame(), {}, None, {}
             )
             self.assertEqual(q[0][2][2][-1][1], "270,00" if completo else "—")
-            self.assertEqual(len(q[3][0][2]), 2)
+            self.assertEqual(len(q[3][0][2]), 3)
+            self.assertEqual(
+                q[3][0][2][-1][:3],
+                ["Total do período", "200,00", "160,00" if completo else "—"],
+            )
             self.assertIn(
                 b"%PDF", gerencial.pdf("Cidade", 2026, 1, q, secoes=list("ABCD"))
             )

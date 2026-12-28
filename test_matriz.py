@@ -73,8 +73,22 @@ class Matriz(unittest.TestCase):
         )
         p = ma.selecao(dict(self.p, filtro_fonte=("Fonte STN", "1.500")))
         self.assertEqual(g.recortar(p)[0]["Empenhada"], 80)
-        self.assertEqual(ma.quadros(p)[3][2][0][0], "10 / 301")
+        self.assertEqual(len(ma.quadros(p)), 3)
+        self.assertEqual(ma.quadros(p)[2][2][0][0], "10 • Saúde")
         self.assertEqual(ma.quadros(p)[1][2][-1][1], "—")
+
+    def test_abertura_e_totais(self):
+        paginas = [g.trilha_tce(self.p)]
+        ma.complementar(self.p, pd.DataFrame(), paginas, ["Abertura"])
+        self.assertEqual(
+            paginas[0][0][2][-1],
+            ["Total do período", "18,00", "80,00", "40,00", "20,00", "—"],
+        )
+        self.assertTrue(paginas[0][1][0].startswith("Receitas identificadas"))
+        self.assertEqual(paginas[0][2][0], "Despesas por função")
+        self.assertEqual(len(paginas[1]), 2)
+        del self.p["matriz"][1, "msc6"]
+        self.assertEqual(g.trilha_tce(self.p)[0][2][-1][1], "—")
 
     def test_saldo_camara(self):
         def obter(ibge, ano, m, tipo):

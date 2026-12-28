@@ -619,8 +619,26 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         atual = []
         livre = h - 124
         for nomeq, cols, rows, nota in pag:
-            for n in range(0, max(1, len(rows)), 17):
-                bloco = rows[n : n + 17]
+            capacidade = max(
+                2,
+                min(
+                    24,
+                    int(
+                        (
+                            h
+                            - 124
+                            - 34
+                            - 12 * len(simpleSplit(nota, "Helvetica", 10, w - 64))
+                        )
+                        / 15
+                    )
+                    - 1,
+                ),
+            )
+            partes = max(1, (len(rows) + capacidade - 1) // capacidade)
+            tamanho = max(1, (len(rows) + partes - 1) // partes)
+            for n in range(0, max(1, len(rows)), tamanho):
+                bloco = rows[n : n + tamanho]
                 custo = (
                     34
                     + 15 * (1 + len(bloco))
@@ -637,6 +655,8 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         if atual:
             folhas.append((secao, atual))
     for i, (secao, quadros_pagina) in enumerate(folhas):
+        if quadros_pagina[0][0].startswith("Despesas por função"):
+            secao = "Despesas por função"
         doc.setFillColor(HexColor(azul))
         doc.rect(0, h - 70, w, 70, fill=1, stroke=0)
         doc.drawImage(str(LOGO), 31, h - 53, 65, 37, mask=[0, 100, 0, 146, 0, 182])
@@ -782,6 +802,8 @@ def trilha_tce(p, rcl_oficial=None):
     final = rcl.get(f"{p['fim']:02d}/{p['ano']}")
 
     registros = []
+    campos = ("Receita arrecadada", "Empenhada", "Liquidada", "Paga")
+    movimentos = []
     supridas = []
     for mes in range(1, p["fim"] + 1):
         saldos, _, _, _ = recortar({**p, "inicio": mes, "fim": mes, "quadros": {}})
@@ -790,16 +812,17 @@ def trilha_tce(p, rcl_oficial=None):
         if faltantes:
             supridas.append(f"{mes:02d} (" + ", ".join(faltantes) + ")")
             saldos.update({nome: extra[nome] for nome in faltantes})
+        valores = [saldos.get(k) for k in campos]
+        movimentos.append(valores)
         registros.append(
             [
                 f"{mes:02d}/{p['ano']}",
-                *[
-                    fmt(saldos.get(k))
-                    for k in ("Receita arrecadada", "Empenhada", "Liquidada", "Paga")
-                ],
+                *map(fmt, valores),
                 fmt(rcl.get(f"{mes:02d}/{p['ano']}")),
             ]
         )
+    totais = [conf.soma(*coluna) for coluna in zip(*movimentos)]
+    registros.append(["Total do período", *map(fmt, totais), "—"])
     anteriores = any(
         msg.startswith("Consulta anterior")
         for msg in p["tcesp"].get("status", {}).values()
@@ -808,8 +831,10 @@ def trilha_tce(p, rcl_oficial=None):
         msg.startswith("Importado") for msg in p["tcesp"].get("status", {}).values()
     )
     nota = "Traço indica ausência de lançamento identificado. Empenhos incluem reforços e descontam anulações. Não some as etapas da despesa."
+    if None in totais:
+        nota += " Total omitido nas colunas com competências ausentes."
     if final is not None:
-        nota += " RCL de 12 meses em cada competência. Não somar."
+        nota += " A RCL cobre 12 meses e não é somada."
         if rcl_oficial is not None:
             nota += (
                 " RCL final confere com o RREO."

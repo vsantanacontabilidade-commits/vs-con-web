@@ -236,12 +236,11 @@ def quadros(p):
         ("rec", "fonte", "Receitas por fonte STN"),
         ("des", "fonte", "Despesas por fonte STN"),
         ("des", "funcao", "Despesas por função"),
-        ("des", "subfuncao", "Despesas por função e subfunção"),
     ]:
         tab = b[b.grupo.eq(k)]
         if tab.empty:
             continue
-        chave = ["funcao", "subfuncao"] if campo == "subfuncao" else [campo]
+        chave = [campo]
         cols = COLS[:3] if k == "rec" else COLS
         inic = a[a.grupo.eq(k)] if a is not None else None
         base = pd.concat([tab, inic], ignore_index=True).groupby(chave)[cols].sum()
@@ -261,8 +260,6 @@ def quadros(p):
             rotulo = cod or "Sem classificação"
             if campo == "funcao" and cod.isdecimal():
                 rotulo = cod + " • " + FUNCOES.get(int(cod), "Outras")
-            if campo == "subfuncao":
-                rotulo = " / ".join(cod)
             linhas.append([rotulo, *valores(r)])
         linhas.append(["Total", *valores(base.sum())])
         nota = "Siconfi • MSC orçamentária acumulada. Classes 5 e 6. Fontes STN sem conversão para os códigos locais do AUDESP. Não somar estes quadros entre si."
@@ -276,7 +273,6 @@ def quadros(p):
                     {
                         "fonte": "Fonte STN",
                         "funcao": "Função",
-                        "subfuncao": "Função / subfunção",
                     }[campo],
                     "Inicial",
                     "Atualizada",
@@ -373,5 +369,22 @@ def complementar(p, d, paginas, titulos):
                         and q[2][0][0] == "Sem fonte identificada"
                     )
                 ]
-        paginas.append(visoes)
-        titulos.append("Fontes STN, funções e subfunções")
+        if paginas and any(
+            q[0].startswith("Receitas identificadas") for q in paginas[0]
+        ):
+            indice = next(
+                i
+                for i, q in enumerate(paginas[0])
+                if q[0].startswith("Receitas identificadas")
+            )
+            paginas[0][indice + 1 : indice + 1] = [
+                q for q in visoes if q[0] == "Despesas por função"
+            ]
+            visoes = [q for q in visoes if q[0] != "Despesas por função"]
+        if visoes:
+            paginas.append(visoes)
+            titulos.append(
+                "Fontes STN e funções"
+                if any(q[0] == "Despesas por função" for q in visoes)
+                else "Fontes STN"
+            )
