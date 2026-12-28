@@ -423,11 +423,14 @@ def incluir(p, paginas, titulos, d=None):
         periodo += " • " + p["orgao"]
     if p.get("filtro_fonte"):
         periodo += " • " + " ".join(p["filtro_fonte"])
+    import verificacao
+    conferidos = verificacao.preparar(p,paginas)
     alertas, parecer = avaliar(paginas, comp, periodo)
     import parecer_vs
     tc = parecer_vs.painel(p)
     import roteiro_vs
     roteiro_vs.aplicar(p,paginas,titulos,d)
     texto = parecer_vs.minuta(p, paginas, alertas, parecer, tc)
+    verificacao.finalizar(paginas,conferidos,texto)
     paginas.append([texto, alertas, tc, comp])
     titulos.append("Parecer técnico • minuta")

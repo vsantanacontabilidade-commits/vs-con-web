@@ -626,7 +626,9 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             texto(31, y, titulo, 13, verde, True, largura=w - 62)
             y -= 7
             larguras = [1] * len(cols)
-            if titulo.startswith("Impostos e transferências"):
+            if cols[-2:] == ["Avaliação", "Situação"]:
+                larguras = [1.55, 1.1, 1.1, 0.86, 0.7, 1.18, 1.25]
+            elif titulo.startswith("Impostos e transferências"):
                 larguras = [1.28]+[1]*(len(cols)-1)
             elif titulo.startswith("Restos a pagar por fonte"):
                 larguras = [1,1,1.15,1,1,1]
@@ -1111,6 +1113,8 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                     st.markdown("#### " + titulo)
                     st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
                     st.write(nota)
+                    import verificacao
+                    verificacao.painel(rows)
 
 
 def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
