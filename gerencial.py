@@ -507,6 +507,49 @@ def ordenar(q):
     return [[resultado, metas, projecoes, restos], [limites, receita, despesa]]
 
 
+SECAO_PARECER = "Parecer técnico • achados e recomendações"
+
+
+def incluir_parecer(exportar, selecao, preventivo):
+    """Mantém o parecer por último, inclusive com metodologia habilitada."""
+    if preventivo and selecao in ("Relatório resumido", "Relatório completo",
+                                  "Parecer técnico • minuta"):
+        exportar.pop("Parecer técnico • minuta", None)
+        exportar[SECAO_PARECER] = [preventivo[0]]
+
+
+def paginas_parecer(quadro, largura):
+    """Quebra parágrafos sem reduzir a fonte nem separar a data da assinatura."""
+    _, _, linhas, nota = quadro
+    paginas = []
+    pagina = []
+    anterior = None
+    for tema, texto in linhas:
+        if tema == "Responsável":
+            continue
+        if tema == "Emissão":
+            empresa = next((v for k, v in linhas if k == "Responsável"), "")
+            bloco = [("nota", s) for s in simpleSplit(nota, "Helvetica", 10, largura)]
+            bloco += [("texto", texto), ("assinatura", empresa)]
+        else:
+            titulo = "Objeto da análise" if tema == "Assunto" else tema
+            bloco = [] if tema == "Base" or tema == anterior else [("titulo", titulo)]
+            bloco += [("texto", s) for s in simpleSplit(texto, "Helvetica", 11, largura)]
+        if pagina and (len(pagina) + len(bloco) > 27 or
+                       (tema == "Situações desfavoráveis" and tema != anterior
+                        and len(pagina) >= 17)):
+            paginas.append(pagina)
+            pagina = []
+            if tema == anterior:
+                bloco.insert(0, ("titulo", tema + " • continuação"))
+        while len(bloco) > 27:
+            paginas.append(bloco[:27])
+            bloco = bloco[27:]
+        pagina.extend(bloco)
+        anterior = tema
+    return paginas + ([pagina] if pagina else [])
+
+
 def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
     if recorte is None and secoes is None:
         paginas = ordenar(paginas)
@@ -551,6 +594,9 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             if idx < len(secoes or titulos)
             else "Análises complementares"
         )
+        if secao == SECAO_PARECER:
+            folhas.extend((secao, parte) for parte in paginas_parecer(pag[0], w - 68))
+            continue
         atual = []
         livre = h - 124
         for nomeq, cols, rows, nota in pag:
@@ -614,6 +660,13 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         texto(w - 31, h - 31, "VS CON   /   GERENCIAL", 11, "#ffffff", True, True)
         texto(w - 31, h - 51, f"{i + 1}  /  {len(folhas)}", 11, "#ffffff", False, True)
         y = h - 94
+        if secao == SECAO_PARECER:
+            for estilo, linha in quadros_pagina:
+                destaque = estilo in ("titulo", "assinatura")
+                tamanho = {"titulo": 12, "nota": 10}.get(estilo, 11)
+                texto(32, y, linha, tamanho, verde if destaque else azul, destaque, largura=w-64)
+                y -= 17
+            quadros_pagina = []
         linhas = sum(len(rows) + 1 for _, _, rows, _ in quadros_pagina)
         notas = sum(
             len(simpleSplit(nota, "Helvetica", 10, w - 64))
@@ -1086,6 +1139,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                     metodologia[3],
                 )
         exportar = {**exportar, "Metodologia": [metodologia]}
+    incluir_parecer(exportar, selecao, preventivo)
     dados = pdf(
         nome, ano, b, list(exportar.values()), recorte=recorte, secoes=list(exportar)
     )
@@ -1095,7 +1149,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         else ("Resumo" if selecao == "Relatório resumido" else "Gerencial")
     )
     with acoes:
-        if selecao == "Parecer técnico • minuta":
+        if SECAO_PARECER in exportar:
             import parecer_vs
             st.download_button("Baixar parecer em Word", parecer_vs.word(nome,preventivo),
                                f"Parecer_{ibge}_{ano}_{(recorte or {}).get('fim',2*b):02d}.docx",
@@ -1108,6 +1162,17 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         )
     with st.container(key="quadros"):
         for i, (secao, pagina) in enumerate(exportar.items()):
+            if secao == SECAO_PARECER:
+                st.divider()
+                st.subheader(secao)
+                anterior = None
+                for tema, valor in pagina[0][2]:
+                    if tema != anterior and tema not in ("Base", "Emissão", "Responsável"):
+                        st.markdown("#### " + tema)
+                    st.write(valor)
+                    anterior = tema
+                st.caption(pagina[0][3])
+                continue
             with st.expander(secao, expanded=i == 0 or secao == "Metodologia"):
                 for titulo, cols, rows, nota in pagina:
                     st.markdown("#### " + titulo)
