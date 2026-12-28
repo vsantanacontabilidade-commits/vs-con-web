@@ -415,5 +415,8 @@ def incluir(p, paginas, titulos, d=None):
     if p.get("filtro_fonte"):
         periodo += " • " + " ".join(p["filtro_fonte"])
     alertas, parecer = avaliar(paginas, comp, periodo)
-    paginas.append([parecer, alertas, comp])
+    import parecer_vs
+    tc = parecer_vs.painel(p)
+    texto = parecer_vs.minuta(p, paginas, alertas, parecer, tc)
+    paginas.append([texto, alertas, tc, comp])
     titulos.append("Parecer técnico • minuta")

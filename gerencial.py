@@ -630,6 +630,8 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 larguras = [1.5, 1, 1, 1, 1.1]
             elif titulo.startswith("Minuta para"):
                 larguras = [1, 3.3]
+            elif titulo.startswith("TCESP • acompanhamento"):
+                larguras = [1,1.4,1.45,0.7,1.4,3]
             elif titulo.startswith("Alertas preventivos"):
                 larguras = [1.25, 1.7, 2.6]
             elif titulo.startswith("Como os indicadores"):
@@ -700,7 +702,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
     return out.getvalue()
 
 
-def consultar(ibge, ano, b, atualizar=False):
+def consultar(ibge, ano, b, atualizar=False, legislativo=False):
     def buscar(*args):
         try:
             if atualizar:
@@ -710,7 +712,7 @@ def consultar(ibge, ano, b, atualizar=False):
         except (requests.RequestException, ValueError, KeyError, TypeError):
             return pd.DataFrame()
 
-    d = buscar(ibge, ano, b, "", "B")
+    d = pd.DataFrame() if legislativo else buscar(ibge, ano, b, "", "B")
     g = pd.DataFrame()
     ref = None
     for mes in sorted(
@@ -719,15 +721,18 @@ def consultar(ibge, ano, b, atualizar=False):
         for freq, tam in [("Q", 4), ("S", 6)]:
             if mes % tam:
                 continue
+            if legislativo:
+                leg = buscar(ibge, ano, mes // tam, "L", freq)
+                if not f.anexo(leg, 1).empty:
+                    return d, pd.DataFrame(), f"{mes:02d}/{ano}", leg
+                continue
             g = buscar(ibge, ano, mes // tam, "E", freq)
+            leg = buscar(ibge, ano, mes // tam, "L", freq)
             if not f.anexo(g, 1).empty:
-                return (
-                    d,
-                    g,
-                    f"{mes:02d}/{ano}",
-                    buscar(ibge, ano, mes // tam, "L", freq),
-                )
-    return d, g, ref, pd.DataFrame()
+                return d, g, f"{mes:02d}/{ano}", leg
+            if not f.anexo(leg, 1).empty and ref is None:
+                ref = (d, pd.DataFrame(), f"{mes:02d}/{ano}", leg)
+    return ref or (d, pd.DataFrame(), None, pd.DataFrame())
 
 
 def trilha_tce(p, rcl_oficial=None):
@@ -855,6 +860,24 @@ def trilha_tce(p, rcl_oficial=None):
     ]
 
 
+def complementar_saldos(p, saldos):
+    """Usa uma única posição municipal da MSC, sem somar estágios ou competências."""
+    valores = dict(saldos)
+    if p.get("orgao") or p.get("filtro_fonte") or p.get("inicio") != 1:
+        return valores
+    df = matriz.recorte(p,p["fim"])
+    if df is None:
+        return valores
+    for grupo, campos in (("rec",["Total - Atualizada","Total - Arrecadada"]),("des",ap.DESPESAS[1:])):
+        parte = df[df.grupo.eq(grupo)]
+        if parte.empty:
+            continue
+        for coluna,k in zip(matriz.COLS[1:],campos):
+            if valores.get(k) is None and parte[coluna].notna().all():
+                valores[k] = int(parte[coluna].sum())/100
+    return valores
+
+
 def relatorio_municipal(p, d, g, ref, leg, saldos, cenario, documentos):
     b = p["fim"] // 2
     a = f.anexo(d, 1)
@@ -877,7 +900,9 @@ def relatorio_municipal(p, d, g, ref, leg, saldos, cenario, documentos):
                 valores[chave] = v[nome]
                 usados.append(nome)
     taxa = p.get("taxa_cenario", 3.0)
-    paginas = ordenar(quadros(d, g, b, ref, valores, p["ano"], leg, cenario, taxa))
+    calculo = quadros(d, g, b, ref, valores, p["ano"], leg, cenario, taxa)
+    paginas = ordenar(calculo)
+    paginas[0][2] = calculo[1][2]
     aviso = db.aviso(d, g, leg, p.get("rcl_tce"))
     if any(
         str(v).startswith("Consulta anterior")
@@ -1024,6 +1049,8 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         if not recorte and paginas[0][0][0].startswith("Movimentos mensais"):
             resumo = paginas[0] + resumo
         if preventivo:
+            if len(preventivo)>2 and preventivo[2][0].startswith("TCESP"):
+                resumo.append(preventivo[2])
             resumo = resumo + [
                 (
                     preventivo[1][0],
@@ -1066,6 +1093,12 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         else ("Resumo" if selecao == "Relatório resumido" else "Gerencial")
     )
     with acoes:
+        if selecao == "Parecer técnico • minuta":
+            import parecer_vs
+            st.download_button("Baixar parecer em Word", parecer_vs.word(nome,preventivo),
+                               f"Parecer_{ibge}_{ano}_{(recorte or {}).get('fim',2*b):02d}.docx",
+                               "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                               on_click="ignore")
         previa.exibir(
             dados,
             f"VS_{arquivo}_{ibge}_{ano}_{(recorte or {}).get('fim',2*b):02d}.pdf",
@@ -1105,7 +1138,8 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         for item in ("pack", "arquivo_atual", "pdf_atual", "resumo_chave"):
             ss.pop(item, None)
         ss.ctx = ctx
-    ativo = ss.get("resumo_chave") == chave and "pack" in ss
+    ativo = (ss.get("resumo_chave") == chave and "pack" in ss and "retorno_fiscal" in ss
+             and ss.pack.get("ibge") == ibge and ss.pack.get("ano") == ano and ss.pack.get("fim") == 2*b)
     if buscar_col.button(
         "Atualizar consulta" if ativo else "Consultar dados oficiais",
         width="stretch",
@@ -1261,15 +1295,19 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     db.exibir_origem(visao, d, g, leg, ss.pack.get("rcl_tce"))
     if d.empty:
         st.warning(
-            "RREO indisponível. Apenas séries completas do TCE-SP e saldos conferidos podem preencher a execução."
+            "RREO indisponível. A execução usa a MSC da competência, séries completas do TCE-SP ou saldos conferidos."
         )
     if not ss.pack["tcesp"]["partes"] and "busca_portal" not in ss:
         st.warning(
             "Sem movimentos do TCE-SP. Confira as declarações disponíveis ou importe os arquivos do município."
         )
     visao = matriz.carregar(visao)
+    calculo = complementar_saldos(visao, saldos)
     evolucao(visao)
-    paginas = relatorio_municipal(visao, d, g, ref, leg, saldos, cenario, documentos)
+    paginas = relatorio_municipal(visao, d, g, ref, leg, calculo, cenario, documentos)
+    if calculo.keys() - saldos.keys() and any(x is None for x in f.conta(f.anexo(d,1))):
+        quadro = paginas[0][0]
+        paginas[0][0] = (*quadro[:3], quadro[3] + " Saldos acumulados da MSC do Siconfi.")
     titulos = [
         "Resultados e restos a pagar",
         "Limites e execução",
@@ -1282,13 +1320,13 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     paginas[2].pop()
     paginas.append(repasses.relatorio(visao, documentos))
     titulos.append("Duodécimos da Câmara")
-    memoria, geral, tesouro = fechamento.quadro(visao, d, ant, dez, cenario, saldos)
+    memoria, geral, tesouro = fechamento.quadro(visao, d, ant, dez, cenario, calculo)
     paginas.append(
         [
             memoria,
             paginas[0].pop(2),
             paginas[4].pop(1),
-            fechamento.financeiro(visao, d, saldos, (geral, tesouro), caixas),
+            fechamento.financeiro(visao, d, calculo, (geral, tesouro), caixas),
         ]
     )
     titulos.append("Projeção até 31/12")
@@ -1446,7 +1484,7 @@ def recortar(p):
                     proj[nome] = f.proj(v, Decimal(fim) / 2)
     if p.get("msc_mensal") is not None and inicio == 1:
         mensal.update(p["msc_mensal"])
-        notas = ["Saldos por fonte STN da MSC ou da planilha informada."] + [
+        notas = ["Saldos acumulados da MSC no recorte selecionado ou da planilha informada."] + [
             n for n in notas if "saldos acumulados" not in n
         ]
     return totais, mensal, proj, " ".join(notas)
@@ -1464,20 +1502,23 @@ def analise_recorte(p, municipal=None, referencia=None):
     )
     v, m, proj, nota = recortar(p)
     nomes = ["Receita arrecadada", "Empenhada", "Liquidada", "Paga"]
-    if not any(v.get(n) is not None for n in nomes):
+    if not any(v.get(n) is not None for n in (nomes[1:] if perfil=="Câmara" else nomes)):
         return []
     base_hist = None
     taxa = p.get("taxa_cenario", 3.0)
-    if "Receita arrecadada" in proj:
+    if "Receita arrecadada" in proj and perfil != "Câmara":
         base_hist = fechamento.faltantes(p).get(nomes[0]) if p["fim"] < 12 else None
         proj[nomes[0]] = (
             ap.projetar(v[nomes[0]], base_hist, taxa, p["fim"])
             if base_hist is not None
             else an.anual(v[nomes[0]], p["fim"], taxa)
         )
+    if perfil == "Câmara":
+        v.pop(nomes[0], None)
+        proj.pop(nomes[0], None)
     linhas = []
     for n in nomes:
-        if perfil == "Câmara" and n == nomes[0] and n not in v:
+        if perfil == "Câmara" and n == nomes[0]:
             continue
         base = v.get(
             {
@@ -1591,7 +1632,6 @@ def analise_recorte(p, municipal=None, referencia=None):
         )
     if (
         p["inicio"] == 1
-        and p["fim"] < 12
         and ("Empenhada" in proj or (nomes[0] in proj and perfil != "Câmara"))
     ):
         pagina.append(

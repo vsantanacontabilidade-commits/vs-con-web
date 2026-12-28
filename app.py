@@ -978,15 +978,10 @@ def resumo_orgao(p):
     b = p["fim"] // 2
     municipal = ref = None
     if b and perfil in ("Consolidado", "Prefeitura", "Câmara"):
-        chave = (p["ibge"], p["ano"], b)
+        chave = (p["ibge"], p["ano"], b, perfil)
         if p.get("ref_gerencial") is None or p["ref_gerencial"][0] != chave:
             with st.spinner("Verificando metas e limites do município…"):
-                dados = gerencial.consultar(*chave)
-                if dados[0].empty and b > 1:
-                    anterior = gerencial.consultar(*chave[:2], b - 1)
-                    if not anterior[0].empty:
-                        dados = anterior
-                        b -= 1
+                dados = gerencial.consultar(*chave[:3], legislativo=perfil == "Câmara")
                 st.session_state.pack["ref_gerencial"] = (chave, b, dados)
         _, b, (d, g, periodo, leg) = st.session_state.pack["ref_gerencial"]
         base = st.session_state.get("base_gerencial")
@@ -1006,6 +1001,14 @@ def resumo_orgao(p):
             st.warning(aviso)
     gerencial.evolucao(p)
     paginas = gerencial.analise_recorte(p, municipal, ref)
+    if not paginas and perfil == "Câmara":
+        paginas = [[("Execução da Câmara", ["Escopo", "Situação"],
+                     [[p["orgao"], "Sem execução para a seleção"]],
+                     "Confira a competência e a fonte. Os repasses e o RGF abaixo abrangem o Poder inteiro.")]]
+        if municipal:
+            limites = municipal[1][0]
+            paginas[0].append(("Pessoal do Legislativo • todas as fontes", limites[1],
+                               [r for r in limites[2] if r[0] == "Pessoal • Legislativo"], ref))
     if not paginas:
         st.info(
             "Sem valores para esta combinação. Confira a cobertura e os arquivos importados."
@@ -1031,6 +1034,7 @@ def resumo_orgao(p):
             "Excesso ou frustração de receita",
             "Comparação com o orçamento",
             "Projeções para 31/12",
+            "Encerramento em 31/12",
         )
     ]
     if projecoes:
@@ -1710,6 +1714,8 @@ def main():
         ss.pop("arquivo_atual", None)
         ss.pop("pdf_atual", None)
         ss.pop("pack", None)
+        ss.pop("resumo_chave", None)
+        ss.pop("retorno_fiscal", None)
         ss.ctx = ctx
     if not arquivos and st.button(
         (
@@ -1850,6 +1856,9 @@ def main():
             if not isolado:
                 fontes(p, ctx)
     p = coleta.com_historico(p)
+    if grupo == "Câmara" and (curto or projecao) and p.get("consultado") and not arquivos:
+        # A MSC e o RGF identificam o Legislativo mesmo sem movimentos no TCE.
+        p = matriz.carregar(p)
     if isolado:
         filtro = grupo if grupo in tcesp.CATEGORIAS else None
         orgaos = tcesp.orgaos(p, filtro)
@@ -1875,7 +1884,10 @@ def main():
                 placeholder="Selecione o órgão",
                 key=f"orgao_{ctx}_{grupo}",
             )
-        if not orgaos and projecao:
+        if not orgaos and grupo == "Câmara" and p.get("consultado") and not arquivos and (curto or projecao):
+            orgao = "Câmara Municipal de " + nome
+            resultado.caption("Legislativo pelo código IBGE e Poder. Sem nome retornado pelo TCE-SP.")
+        if not orgaos and projecao and not orgao:
             orgao = resultado.text_input(
                 "Nome do órgão para a simulação", key="sim_orgao_" + ctx + grupo
             ).strip()
@@ -1906,6 +1918,7 @@ def main():
         (curto or projecao)
         and not arquivos
         and p.get("consultado")
+        and "matriz" not in p
         and (not p.get("orgao") or tcesp.categoria(p["orgao"]) == "Câmara")
     ):
         p = matriz.carregar(p)

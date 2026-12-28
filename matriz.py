@@ -188,6 +188,9 @@ def recorte(p, mes, classe=6):
     df = p.get("matriz", {}).get((mes, "msc" + str(classe)))
     if df is None or df.empty:
         return None
+    for campo, esperado in (("ibge",p.get("ibge")),("ano",p.get("ano")),("mes",mes),("classe",classe)):
+        if esperado is not None and campo in df and not df[campo].astype(str).eq(str(esperado)).all():
+            return None
     if p.get("orgao"):
         if tcesp.categoria(p["orgao"]) != "Câmara":
             return None
@@ -291,7 +294,9 @@ def quadros(p):
 
 def selecao(p):
     """Transforma os saldos da STN em linhas de conferência sob o mesmo filtro."""
-    if p.get("inicio") != 1 or (p.get("filtro_fonte") or [None])[0] != "Fonte STN":
+    filtro = p.get("filtro_fonte")
+    camara = tcesp.categoria(p.get("orgao") or "") == "Câmara"
+    if p.get("inicio") != 1 or (filtro and filtro[0] != "Fonte STN") or (not filtro and not camara):
         return p
     import orcamento
 
@@ -302,18 +307,27 @@ def selecao(p):
     ant = recorte(p, fim, 5)
     quadros = dict(p.get("quadros", {}))
     mensal = movimentos(p, fim)
+    usados = []
     for k in ("rec", "des"):
-        if k in quadros:
+        if camara and k == "rec":
             continue
+        if k in quadros:
+            existente = quadros[k]
+            if p.get("orgao"):
+                existente = existente[existente["Órgão"] == p["orgao"]]
+            if filtro:
+                existente = existente[existente[filtro[0]] == filtro[1]]
+            if not existente.empty:
+                continue
         tab = df[df.grupo.eq(k)]
         if tab.empty:
             continue
         ini = ant[ant.grupo.eq(k)] if ant is not None else None
-        tab = pd.concat([tab, ini]).groupby("natureza", as_index=False)[COLS].sum()
+        tab = pd.concat([tab, ini]).groupby(["natureza","fonte"], as_index=False)[COLS].sum()
         tabela = pd.DataFrame(
             {
                 "Código": tab.natureza,
-                "Fonte STN": p["filtro_fonte"][1],
+                "Fonte STN": tab.fonte,
                 "Fonte de recurso": "",
                 "Órgão": p.get("orgao") or "Consolidado",
             }
@@ -328,7 +342,8 @@ def selecao(p):
                 else None
             )
         quadros[k] = tabela
-    return dict(p, quadros=quadros, msc_mensal=mensal)
+        usados.extend(["Receita arrecadada"] if k=="rec" else ["Empenhada","Liquidada","Paga"])
+    return dict(p, quadros=quadros, msc_mensal={k:v for k,v in mensal.items() if k in usados}) if usados else p
 
 
 def complementar(p, d, paginas, titulos):

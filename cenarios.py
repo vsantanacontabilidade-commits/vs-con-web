@@ -303,8 +303,6 @@ def relatorio(p, k):
         nome, cols, rows, nota = fechamento.projecoes(
             mes, valores.get("Dotação atualizada") if emp is not None else None, emp,
             anual, rec, valores.get("Previsão atualizada"), taxa, hist, p["ano"])
-        if mes == 12:
-            rows = [rows[0 if rec is not None else 1]]
         return titulo, nota + " " + aviso, [(nome, pd.DataFrame(rows, columns=cols))]
 
     calculos, taxa, origem, campos = p["simulacao"]
