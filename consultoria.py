@@ -253,6 +253,15 @@ def avaliar(paginas, comparativo, periodo):
                             f"Receita abaixo da previsão em R$ {r[3].lstrip('-')}",
                             "Reavaliar a programação financeira.",
                         )
+            elif titulo == "Divergências entre MSC e RREO":
+                for indicador, msc, rreo, delta in linhas:
+                    if indicador.endswith("reserva do RPPS"):
+                        achados.append(["Referência fiscal", "Diferença de dotação de R$ " + delta + " coincide com a reserva do RPPS. Conferir a abrangência."])
+                        continue
+                    if indicador.startswith("Parcela •"):
+                        continue
+                    alerta(1, indicador, "MSC menos RREO = R$ " + delta,
+                           "Conferir as versões dos demonstrativos e conciliar os lançamentos.")
             elif titulo.startswith("Execução • movimentos"):
                 for r in linhas:
                     if r[-1] not in ("—", "0,00"):

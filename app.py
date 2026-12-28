@@ -985,7 +985,7 @@ def resumo_orgao(p):
                 st.session_state.pack["ref_gerencial"] = (chave, b, dados)
         _, b, (d, g, periodo, leg) = st.session_state.pack["ref_gerencial"]
         base = st.session_state.get("base_gerencial")
-        saldos = base[3] if base and base[:3] == (p["ibge"], p["ano"], b) else {}
+        saldos = base[3] if perfil != "Câmara" and base and base[:3] == (p["ibge"], p["ano"], b) else {}
         if not d.empty or not g.empty or not leg.empty or saldos:
             municipal = gerencial.quadros(d, g, b, periodo, saldos, p["ano"], leg)
             ref = (
@@ -1042,7 +1042,7 @@ def resumo_orgao(p):
         paginas.append(projecoes)
         titulos.append("Projeção até 31/12")
     complementos = []
-    for k in ("rec", "des"):
+    for k in (("des",) if perfil == "Câmara" else ("rec", "des")):
         grupo, categoria = an.por_grupo(p, k, gerencial.classificar)
         if grupo:
             complementos.extend([grupo, categoria])
@@ -1344,7 +1344,7 @@ def consulta_fiscal(nome, ibge, ano, k):
                 )
             ),
             format_func={"E": "Executivo", "L": "Legislativo"}.get,
-            key="poder_rgf",
+            key="poder_rgf_" + ss.get("grupo_ativo", "Consolidado"),
         )
         ss.periodo_pessoal = (freq, per)
         ss.poder_ativo = poder
@@ -1682,12 +1682,14 @@ def main():
         if fim < inicio:
             st.error("O mês final deve ser igual ou posterior ao mês inicial.")
             return
-        ss.de_mes, ss.ate_mes = inicio, fim
+        ss.ano_corte, ss.de_mes, ss.ate_mes = ano, inicio, fim
         bim = (fim + 1) // 2
         st.caption(
             f"Acumulado de {tcesp.MESES[inicio - 1]} a {tcesp.MESES[fim - 1]} de {ano}. A coluna No mês mostra {tcesp.MESES[fim - 1]}. Para o acumulado do ano, mantenha o mês inicial em 1."
         )
-        if isolado:
+        if grupo == "Câmara" and curto:
+            st.caption("A execução usa os registros da Câmara e os saldos do Legislativo na MSC. O RGF indica seu próprio período.")
+        elif isolado:
             st.caption("Após a consulta, escolha o órgão nos registros do TCE-SP.")
     else:
         with st.expander("Alterar período"):

@@ -346,34 +346,73 @@ def selecao(p):
     return dict(p, quadros=quadros, msc_mensal={k:v for k,v in mensal.items() if k in usados}) if usados else p
 
 
+def divergencias(p, d):
+    """Confronta apenas saldos municipais do mesmo encerramento bimestral."""
+    fim = p["fim"]
+    if p.get("orgao") or p.get("filtro_fonte") or p.get("inicio", 1) != 1 or fim % 2:
+        return []
+    a = fiscal.anexo(d, 1)
+    for col, valor in (("cod_ibge", p.get("ibge")), ("exercicio", p["ano"]), ("periodo", fim // 2)):
+        if col in a and not a[col].astype(str).eq(str(valor)).all():
+            return []
+    df = recorte(p, fim)
+    if df is None or a.empty:
+        return []
+    rec, emp, pago = fiscal.conta(a)
+    linhas = []
+    for grupo, nome, campo, declarado in [
+        ("rec", "Receita arrecadada", "execucao", rec),
+        ("des", "Dotação atualizada", "atualizada", fiscal.cel(a, "TotalDespesas", "DOTAÇÃO ATUALIZADA.*")),
+        ("des", "Empenhos", "execucao", emp),
+        ("des", "Liquidações", "liquidada", fiscal.liquidada(a)),
+        ("des", "Pagamentos", "paga", pago),
+    ]:
+        serie = df.loc[df.grupo.eq(grupo), campo]
+        if declarado is None or serie.empty or serie.isna().any():
+            continue
+        saldo = int(serie.sum()) / 100
+        diferenca = fiscal.calc(saldo, declarado)
+        if diferenca:
+            if nome == "Dotação atualizada":
+                reserva = fiscal.cel(a, "ReservaDoRPPS", "DOTAÇÃO ATUALIZADA.*")
+                rpps = df.loc[df.grupo.eq("des") & df.poder.eq("10132") & df.funcao.eq("99")]
+                if reserva == diferenca and not rpps.empty and int(rpps.atualizada.sum()) / 100 == reserva:
+                    nome += " • reserva do RPPS"
+            linhas.append([nome, fmt(saldo), fmt(declarado), fmt(diferenca)])
+            if nome == "Pagamentos":
+                detalhes = []
+                for prefixo, codigo, rotulo in [
+                    ("31", "PessoalEEncargosSociais", "Pessoal e encargos"),
+                    ("32", "JurosEEncargosDaDivida", "Juros e encargos"),
+                    ("33", "OutrasDespesasCorrentes", "Outras despesas correntes"),
+                    ("44", "Investimentos", "Investimentos"),
+                    ("45", "InversoesFinanceiras", "Inversões financeiras"),
+                    ("46", "AmortizacaoDaDivida", "Amortização da dívida"),
+                ]:
+                    valor = fiscal.cel(a, codigo, "DESPESAS PAGAS ATÉ O BIMESTRE.*")
+                    grupo_pago = df.loc[df.grupo.eq("des") & df.natureza.str.startswith(prefixo), "paga"]
+                    if valor is None or grupo_pago.empty:
+                        continue
+                    soma = int(grupo_pago.sum()) / 100
+                    delta = fiscal.calc(soma, valor)
+                    if delta:
+                        detalhes.append([rotulo, soma, valor, delta])
+                if round(sum(x[-1] for x in detalhes), 2) == diferenca:
+                    linhas.extend([f"Parcela • {label}", fmt(x), fmt(y), fmt(z)] for label,x,y,z in detalhes)
+    return linhas
+
+
 def complementar(p, d, paginas, titulos):
     visoes = quadros(p)
     if visoes:
-        a = fiscal.anexo(d, 1)
-        dot = fiscal.cel(a, "TotalDespesas", "DOTAÇÃO ATUALIZADA.*")
-        des = recorte(p, p["fim"])
-        delta = fiscal.calc(
-            int(des.loc[des.grupo == "des", "atualizada"].sum()) / 100, dot
-        )
-        pago = fiscal.conta(a)[2]
-        diferenca = fiscal.calc(
-            int(des.loc[des.grupo == "des", "paga"].sum()) / 100, pago
-        )
-        if (delta or diferenca) and not p.get("orgao") and not p.get("filtro_fonte"):
-            visoes = [
-                (
-                    (
-                        *q[:3],
-                        q[3]
-                        + " Conciliar MSC menos RREO."
-                        + (f" Dotação atualizada R$ {fmt(delta)}." if delta else "")
-                        + (f" Pagamentos R$ {fmt(diferenca)}." if diferenca else ""),
-                    )
-                    if q[0].startswith("Despesas")
-                    else q
-                )
-                for q in visoes
-            ]
+        conferir = divergencias(p, d)
+        if conferir:
+            visoes.append((
+                "Divergências entre MSC e RREO",
+                ["Indicador", "MSC", "RREO", "MSC menos RREO"],
+                conferir,
+                "As parcelas detalham a diferença nos pagamentos. Não as some ao total. A indicação de reserva do RPPS identifica coincidência de valores na MSC e no RREO. Confira o escopo antes de concluir.",
+            ))
         if any(q[0] == "Despesas por fonte STN" for q in visoes):
             for pagina in paginas:
                 pagina[:] = [

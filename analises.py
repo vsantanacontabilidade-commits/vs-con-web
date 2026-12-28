@@ -396,6 +396,7 @@ def sintese(paginas):
             if (
                 t.startswith(
                     (
+                        "Divergências entre MSC e RREO",
                         "Resultados acumulados",
                         "Resultados fiscais",
                         "Excesso ou frustração de receita",

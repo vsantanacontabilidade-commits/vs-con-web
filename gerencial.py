@@ -1116,6 +1116,10 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
 def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     hoje = date.today()
     padrao = 6 if ano < hoje.year else max(1, (hoje.month - 1) // 2)
+    ss = st.session_state
+    corte = ss.get("ate_mes")
+    if ss.get("ano_corte") == ano and corte and corte % 2 == 0:
+        padrao = corte // 2
     b = periodo_col.selectbox(
         "Acumulado até",
         list(range(1, 7)),
@@ -1130,7 +1134,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         ][x - 1],
         key=f"ger_b_{ano}",
     )
-    ss = st.session_state
+    ss.ano_corte, ss.de_mes, ss.ate_mes = ano, 1, 2 * b
     chave = (ibge, ano, b)
     ctx = f"{ibge} / {ano} / B{b}"
     if ss.get("ctx") != ctx:
@@ -1408,7 +1412,10 @@ def recortar(p):
     filtro = p.get("filtro_fonte")
     inicio, fim = p["inicio"], p["fim"]
     totais, mensal, proj, notas = {}, {}, {}, []
+    camara = tcesp.categoria(p.get("orgao") or "") == "Câmara"
     for k, tipo in [("rec", "receitas"), ("des", "despesas")]:
+        if camara and k == "rec":
+            continue
         tabela = p.get("quadros", {}).get(k)
         valores = {}
         completo = inicio == 1
@@ -1577,6 +1584,7 @@ def analise_recorte(p, municipal=None, referencia=None):
     )
     obs += " Traço indica dado indisponível. Saldos do recorte excluem transferências financeiras e saldos anteriores."
     if perfil == "Câmara":
+        obs = "Projeção dos empenhos pela média mensal." if p["fim"] < 12 and "Empenhada" in proj else "Execução do Legislativo."
         obs += " Para avaliar o caixa, confira duodécimos e devoluções."
     pagina.append(
         (
