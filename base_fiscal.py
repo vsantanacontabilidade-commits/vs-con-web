@@ -87,6 +87,31 @@ def gravar(ibge, ano, periodo, tipo, df, inicio=None):
         ):
             return False
         df = df[[k for k in df if k in COLUNAS]]
+    elif tipo in ("msc5", "msc6"):
+        if not 1 <= periodo <= 12 or not all(
+            k in df and df[k].eq(v).all()
+            for k, v in (
+                ("ibge", ibge),
+                ("ano", ano),
+                ("mes", periodo),
+                ("classe", int(tipo[-1])),
+            )
+        ):
+            return False
+        if not {
+            "grupo",
+            "poder",
+            "fonte",
+            "natureza",
+            "funcao",
+            "subfuncao",
+            "inicial",
+            "atualizada",
+            "execucao",
+            "liquidada",
+            "paga",
+        }.issubset(df):
+            return False
     elif tipo == "msc_camara":
         if (
             len(df) != 1

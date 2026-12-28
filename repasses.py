@@ -14,7 +14,7 @@ import controles
 TIPO = "msc_camara"
 
 
-def extrair(itens, ibge, ano, mes):
+def extrair(itens, ibge, ano, mes, tipo="period_change"):
     total = None
     for r in itens:
         if (
@@ -23,7 +23,7 @@ def extrair(itens, ibge, ano, mes):
             int(r["mes_referencia"]),
             r["tipo_matriz"],
             r["tipo_valor"],
-        ) != (str(ibge), ano, mes, "MSCC", "period_change"):
+        ) != (str(ibge), ano, mes, "MSCC", tipo):
             raise ValueError("Referência da MSC incompatível.")
         if str(r["poder_orgao"]) != "20231" or str(r["conta_contabil"]) != "451120200":
             continue
@@ -43,7 +43,7 @@ def extrair(itens, ibge, ano, mes):
     return pd.DataFrame()
 
 
-def obter(ibge, ano, mes):
+def obter(ibge, ano, mes, tipo="period_change"):
     itens = []
     params = dict(
         id_ente=ibge,
@@ -51,7 +51,7 @@ def obter(ibge, ano, mes):
         me_referencia=mes,
         co_tipo_matriz="MSCC",
         classe_conta=4,
-        id_tv="period_change",
+        id_tv=tipo,
     )
     for _ in range(10):
         resp = requests.get(
@@ -61,7 +61,7 @@ def obter(ibge, ano, mes):
         d = resp.json()
         itens.extend(d["items"])
         if d["hasMore"] is False:
-            return extrair(itens, ibge, ano, mes)
+            return extrair(itens, ibge, ano, mes, tipo)
         if not d["items"]:
             break
         params["offset"] = len(itens)
@@ -115,6 +115,37 @@ def atualizar(ibge, ano, fim):
         novos, reservas2 = carregar(ibge, ano, fim)
         valores.update(novos)
         reservas = list(set(reservas2) | set(reservas).difference(novos))
+    faltam = set(range(1, fim + 1)) - set(valores)
+    if faltam:
+
+        def saldo(m):
+            try:
+                df = obter(ibge, ano, m, "ending_balance")
+                if not df.empty:
+                    return int(df.centavos.iloc[0])
+            except (
+                requests.RequestException,
+                ValueError,
+                ArithmeticError,
+                TypeError,
+                KeyError,
+            ):
+                pass
+
+        meses = sorted((faltam | {m - 1 for m in faltam}) - {0})
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            saldos = {0: 0, **dict(zip(meses, pool.map(saldo, meses)))}
+        for m in faltam:
+            if None not in (saldos[m], saldos[m - 1]):
+                centavos = saldos[m] - saldos[m - 1]
+                valores[m] = centavos / 100
+                db.salvar(
+                    ibge,
+                    ano,
+                    m,
+                    TIPO,
+                    pd.DataFrame([dict(ibge=ibge, ano=ano, mes=m, centavos=centavos)]),
+                )
     return valores, reservas
 
 
@@ -152,6 +183,10 @@ def relatorio(p, doc):
             st.caption(
                 f"Câmara • {len(valores)} de {fim} meses na MSC. Meses ausentes permanecem pendentes."
             )
+    if not valores and not doc.get("repasses") and hasattr(job, "done"):
+        st.info(
+            "Repasses em consulta. Aguarde a conclusão antes de emitir o PDF da Câmara."
+        )
     return quadros(doc, ano, fim, valores, reservas)
 
 
@@ -208,7 +243,7 @@ def quadros(doc, ano, fim, valores, reservas=()):
             "—",
         ]
     )
-    nota = "Todas as fontes. Siconfi • MSC mensal, Legislativo 20231, repasses recebidos 4.5.1.1.2.02.00, créditos menos débitos. O documento informado prevalece sem somar as duas bases. A MSC não comprova o dia do repasse. Traço indica ausência."
+    nota = "Todas as fontes. Siconfi • MSC mensal, Legislativo 20231, repasses recebidos 4.5.1.1.2.02.00, créditos menos débitos ou diferença de saldos consecutivos na ausência do movimento. O documento informado prevalece sem somar as duas bases. A MSC não comprova o dia do repasse. Traço indica ausência."
     if reservas:
         nota += " Consulta anterior nos meses " + ", ".join(map(str, reservas)) + "."
     return [

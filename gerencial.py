@@ -25,6 +25,7 @@ import analises as an
 import consultoria
 import fechamento
 import repasses
+import matriz
 import base_fiscal as db
 
 
@@ -114,7 +115,7 @@ def quadros(
             + f" Receitas de capital superam a previsão em R$ {fmt(f.calc(capital[2], capital[1]))}."
         )
     q1 = (
-        "Receitas do município",
+        "Receitas por natureza",
         ["Categoria", "Prevista", "Atualizada", "Arrecadada", "Execução"],
         linhas,
         nota
@@ -159,7 +160,7 @@ def quadros(
         )
     despesas.append(["Total declarado", *map(fmt, [fix, dot, emp, liq, pago])])
     q2 = (
-        "Despesas do município",
+        "Despesas por natureza",
         ["Categoria", "Fixada", "Atualizada", "Empenhada", "Liquidada", "Paga"],
         despesas,
         nota + " Total do Anexo 1 ou dos saldos informados.",
@@ -638,7 +639,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
     for i, (secao, quadros_pagina) in enumerate(folhas):
         doc.setFillColor(HexColor(azul))
         doc.rect(0, h - 70, w, 70, fill=1, stroke=0)
-        doc.drawImage(str(LOGO), 31, h - 53, 65, 37, mask="auto")
+        doc.drawImage(str(LOGO), 31, h - 53, 65, 37, mask=[0, 100, 0, 146, 0, 182])
         texto(
             112,
             h - 31,
@@ -781,8 +782,14 @@ def trilha_tce(p, rcl_oficial=None):
     final = rcl.get(f"{p['fim']:02d}/{p['ano']}")
 
     registros = []
+    supridas = []
     for mes in range(1, p["fim"] + 1):
         saldos, _, _, _ = recortar({**p, "inicio": mes, "fim": mes, "quadros": {}})
+        extra = matriz.movimentos(p, mes)
+        faltantes = [nome for nome in extra if saldos.get(nome) is None]
+        if faltantes:
+            supridas.append(f"{mes:02d} (" + ", ".join(faltantes) + ")")
+            saldos.update({nome: extra[nome] for nome in faltantes})
         registros.append(
             [
                 f"{mes:02d}/{p['ano']}",
@@ -819,6 +826,12 @@ def trilha_tce(p, rcl_oficial=None):
         nota += " Há retornos de consulta anterior."
     if importados:
         nota += " Inclui arquivos importados."
+    if supridas:
+        nota += (
+            " Complemento da MSC por diferença de saldos consecutivos nos meses "
+            + ", ".join(supridas)
+            + "."
+        )
     bloco = (
         "Movimentos mensais • órgãos com registros",
         ["Mês", "Arrecadação", "Empenhos líquidos", "Liquidações", "Pagamentos", "RCL"],
@@ -826,8 +839,25 @@ def trilha_tce(p, rcl_oficial=None):
         nota,
     )
     df = p["tcesp"]["receitas"]
+    origem = "TCE-SP"
+    base = matriz.recorte(p, p["fim"])
+    if (
+        df.empty or "ds_alinea" not in df or df.competencia.nunique() < p["fim"]
+    ) and base is not None:
+        tab = base[base.grupo.eq("rec")]
+        if not tab.empty:
+            df = tab.rename(columns={"natureza": "ds_alinea", "execucao": "centavos"})
+            origem = "MSC acumulada • valores líquidos por natureza e fonte, sem detalhamento dos rendimentos Fundeb"
     if df.empty or "ds_alinea" not in df:
-        return [bloco]
+        return [
+            bloco,
+            (
+                "Receitas identificadas",
+                ["Origem", "Situação"],
+                [["TCE-SP e MSC", "Sem dados classificados"]],
+                "Aguardando as naturezas da receita.",
+            ),
+        ]
     cod = df.ds_alinea.fillna("").str.strip()
     aplic = df.get("ds_cd_aplicacao_fixo", pd.Series("", index=df.index)).fillna("")
     linhas = []
@@ -857,7 +887,8 @@ def trilha_tce(p, rcl_oficial=None):
             "Receitas identificadas • competências recebidas",
             ["Indicador", "Créditos", "Valores negativos", "Líquido"],
             linhas,
-            "Conferência por alínea. Para calcular os pisos, separe o FPM extraordinário, as retenções do Fundeb, estornos e demais ajustes. Não use o líquido desta tabela como base automática.",
+            origem
+            + ". Conferência por alínea. Para calcular os pisos, separe o FPM extraordinário, as retenções do Fundeb, estornos e demais ajustes. Não use o líquido desta tabela como base automática.",
         ),
     ]
 
@@ -1028,6 +1059,8 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
     )
     if selecao == "Relatório resumido":
         resumo = an.sintese(paginas)
+        if not recorte and paginas[0][0][0].startswith("Movimentos mensais"):
+            resumo = paginas[0] + resumo
         if preventivo:
             resumo = resumo + [
                 (
@@ -1117,6 +1150,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         type="primary",
         disabled="busca_portal" in ss,
     ):
+        ss.pop(f"orc_msc_{ibge}_{ano}_{2*b}", None)
         ss.pop(f"msc_{ibge}_{ano}_{2*b}", None)
         ss.pop(f"comparativo_{ibge}_{ano}_12", None)
         ss.pop(f"comparativo_{ibge}_{ano}_{2*b}", None)
@@ -1271,7 +1305,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         st.warning(
             "Sem movimentos do TCE-SP. Confira as declarações disponíveis ou importe os arquivos do município."
         )
-    visao = coleta.com_historico(ss.pack)
+    visao = matriz.carregar(visao)
     evolucao(visao)
     paginas = relatorio_municipal(visao, d, g, ref, leg, saldos, cenario, documentos)
     titulos = [
@@ -1310,6 +1344,10 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
                 label, "R$ " + montante if montante != "—" else "Pendente", border=True
             )
 
+    paginas.insert(0, paginas.pop(3))
+    titulos.pop(3)
+    titulos.insert(0, "Movimentos mensais e receitas identificadas")
+    matriz.complementar(visao, d, paginas, titulos)
     consultoria.incluir(visao, paginas, titulos, d)
     emitir(nome, ibge, ano, b, paginas, titulos)
     st.caption(
@@ -1444,6 +1482,11 @@ def recortar(p):
             for nome, v in valores.items():
                 if v is not None:
                     proj[nome] = f.proj(v, Decimal(fim) / 2)
+    if p.get("msc_mensal") is not None and inicio == 1:
+        mensal.update(p["msc_mensal"])
+        notas = ["Saldos por fonte STN da MSC ou da planilha informada."] + [
+            n for n in notas if "saldos acumulados" not in n
+        ]
     return totais, mensal, proj, " ".join(notas)
 
 
@@ -1626,6 +1669,9 @@ def serie_mensal(p):
     linhas = []
     for mes in tcesp.intervalo(p):
         dados, _, _, _ = recortar({**p, "inicio": mes, "fim": mes, "quadros": {}})
+        for k, v in matriz.movimentos(p, mes).items():
+            if dados.get(k) is None:
+                dados[k] = v
         linhas.append(
             {
                 "Mês": f"{mes:02d}/{p['ano']}",
@@ -1639,7 +1685,7 @@ def serie_mensal(p):
 
 
 def evolucao(p):
-    if not p.get("tcesp", {}).get("partes"):
+    if not p.get("tcesp", {}).get("partes") and not p.get("matriz"):
         return
     with st.expander(
         "Evolução mensal • receitas e despesas", on_change="rerun", key="grafico_fiscal"
@@ -1701,5 +1747,5 @@ def evolucao(p):
                 y_label="Valores em R$",
             )
         st.caption(
-            "Movimentos do TCE-SP ou arquivos mensais da seleção. Ausências ficam em branco. O gráfico não usa saldos anuais da planilha."
+            "Movimentos do TCE-SP ou arquivos mensais da seleção, com complemento da MSC quando disponível. Ausências ficam em branco. O gráfico não usa saldos anuais da planilha."
         )

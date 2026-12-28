@@ -13,6 +13,7 @@ import historico
 import fiscal
 import dados_abertos
 import repasses
+import matriz
 import tcesp
 
 log = logging.getLogger(__name__)
@@ -89,11 +90,16 @@ def atualizar(ibge, hoje):
     except Exception:
         completa = False
     try:
-        recebidos, reservas = repasses.carregar(ibge, ano, fim)
+        recebidos, reservas = repasses.atualizar(ibge, ano, fim)
         msc = f"{len(recebidos)}/{fim} ({len(reservas)} em reserva)"
     except Exception:
         msc = "pendente"
-    return f"Até {fim:02d}/{ano} • TCE-SP {len(novos)}/24 • RCL {'completa' if completa else 'pendente'} • RREO {'recebido' if rreo else 'pendente'} • RGF {sum(rgf)}/2 • Câmara {msc}"
+    try:
+        saldos = matriz.atualizar(ibge, ano, fim, range(1, fim + 1))
+        cobertura = sum(tipo == "msc6" for mes, tipo in saldos)
+    except Exception:
+        cobertura = 0
+    return f"Até {fim:02d}/{ano} • TCE-SP {len(novos)}/24 • RCL {'completa' if completa else 'pendente'} • RREO {'recebido' if rreo else 'pendente'} • RGF {sum(rgf)}/2 • Câmara {msc} • MSC orçamentária {cobertura}/{fim}"
 
 
 def executar():

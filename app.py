@@ -23,6 +23,7 @@ from municipios import MUNICIPIOS
 import atualizacao
 import base_fiscal as db
 import gerencial
+import matriz
 import consultoria
 import assinaturas
 import analises as an
@@ -51,7 +52,7 @@ st.html(BASE_DIR / "portugues.html", unsafe_allow_javascript=True)
 LOGO_HTML = (
     '<img src="data:image/png;base64,'
     + base64.b64encode(LOGO.read_bytes()).decode("ascii")
-    + '" alt="VS Santana Contabilidade" style="width:clamp(64px,9vw,108px);height:auto;border-radius:8px;flex-shrink:0">'
+    + '" alt="VS Santana Contabilidade" style="width:clamp(64px,9vw,108px);height:auto;filter:grayscale(1) contrast(350%);mix-blend-mode:screen;flex-shrink:0">'
 )
 SICONFI_BASE = "https://apidatalake.tesouro.gov.br/ords/siconfi/tt"
 
@@ -458,7 +459,7 @@ st.markdown(
       .stApp {color:#122e49;background:#f5f8fb}
       [data-testid="stHeader"] {background:transparent; height:2.2rem}
       .vs-marca {display:flex;gap:14px;align-items:center;margin-bottom:10px;font-size:23px;font-weight:700}
-      .vs-marca img {width:78px!important;background:#084779;padding:5px}
+      .vs-marca img {width:78px!important;background:transparent;padding:5px}
       .vs-marca small {display:block;font-size:14px;font-weight:400}
       .stMain h1 {font-size:1.85rem;letter-spacing:-.03em;padding:0 0 .25rem}
       .stMain h4 {font-size:1.1rem;color:#123353}
@@ -887,6 +888,13 @@ def filtrar_fonte(p, k, modo=None):
         return p
     temas = k if isinstance(k, tuple) else (k,)
     fontes = {}
+    msc = (
+        matriz.recorte(p, p["fim"])
+        if modo == "Fonte STN" and p.get("inicio") == 1
+        else None
+    )
+    if msc is not None:
+        fontes.update({x: x for x in msc.fonte.unique() if x})
     for tema, tipo in (("rec", "receitas"), ("des", "despesas")):
         if tema not in temas:
             continue
@@ -900,7 +908,7 @@ def filtrar_fonte(p, k, modo=None):
             for valor in tabela[modo].unique():
                 if valor:
                     fontes[valor] = valor
-        if not codigos.ne("").any() and tabela is None:
+        if not codigos.ne("").any() and tabela is None and msc is None:
             st.warning(
                 f"Sem {modo.lower()} identificada nas {tipo}. Importe os movimentos com a coluna {campo} ou use Digitar saldos."
             )
@@ -1038,6 +1046,7 @@ def resumo_orgao(p):
     if complementos:
         paginas.append(complementos)
         titulos.append("Fontes e classificações")
+    matriz.complementar(p, pd.DataFrame(), paginas, titulos)
     consultoria.incluir(p, paginas, titulos)
     gerencial.emitir(p["mun_nome"], p["ibge"], p["ano"], b, paginas, titulos, p)
 
@@ -1718,6 +1727,7 @@ def main():
                 if compativel and not isolado:
                     f.consultar.clear(ibge, ano, bim, "", "B")
             ss.pop("rgf_lote", None)
+            ss.pop(f"orc_msc_{ibge}_{ano}_{fim}", None)
             ss.pop(f"msc_{ibge}_{ano}_{fim}", None)
             base = {"ibge": ibge, "ano": ano, "fim": fim, "mun_nome": nome}
             coleta.iniciar(MUNICIPIOS[nome]["slug"], base, ss.get("pack", {}))
@@ -1889,6 +1899,13 @@ def main():
                 cobertura(p)
             return
         p = {**p, "orgao": orgao, "locais": {}}
+    if (
+        curto
+        and not arquivos
+        and p.get("consultado")
+        and (not p.get("orgao") or tcesp.categoria(p["orgao"]) == "Câmara")
+    ):
+        p = matriz.carregar(p)
     with resultado:
         db.exibir_origem(p, p.get("df_rreo"), p.get("df_rgf_e"), p.get("df_rgf_l"))
         if (
@@ -1928,7 +1945,7 @@ def main():
                 ):
                     historico.resumo(consulta)
                 if curto:
-                    resumo_orgao(consulta)
+                    resumo_orgao(matriz.selecao(consulta))
                 else:
                     visualizar(consulta, k)
                 if not curto and p.get("consultado") and execucao:

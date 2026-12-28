@@ -141,10 +141,12 @@ class BaseFiscal(unittest.TestCase):
                 for tipo in db.TIPOS:
                     progresso(ano, (mes, tipo), dados(ano, mes, 123), "ok")
 
-        with patch("historico.buscar", side_effect=fake), patch(
-            "fiscal.consultar_oficial", return_value=pd.DataFrame()
-        ), patch("dados_abertos.consultar_rcl", side_effect=TimeoutError), patch(
-            "repasses.carregar", return_value=({}, [])
+        with patch("matriz.atualizar", return_value={}), patch(
+            "historico.buscar", side_effect=fake
+        ), patch("fiscal.consultar_oficial", return_value=pd.DataFrame()), patch(
+            "dados_abertos.consultar_rcl", side_effect=TimeoutError
+        ), patch(
+            "repasses.atualizar", return_value=({}, [])
         ), patch(
             "tcesp.mensal", return_value=(None, "")
         ):

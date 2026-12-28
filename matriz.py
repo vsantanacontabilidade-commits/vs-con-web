@@ -1,0 +1,377 @@
+"""MSC orçamentária. Saldos acumulados e movimentos de competências consecutivas."""
+
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+import time
+import requests
+import streamlit as st
+import pandas as pd
+import base_fiscal as db
+import fiscal
+from analises import fmt
+import tcesp
+
+TIPOS = ("msc5", "msc6")
+DIMS = ["poder", "fonte", "funcao", "subfuncao", "natureza"]
+COLS = ["inicial", "atualizada", "execucao", "liquidada", "paga"]
+FUNCOES = dict(
+    zip(
+        range(1, 29),
+        "Legislativa|Judiciária|Essencial à Justiça|Administração|Defesa nacional|Segurança pública|Relações exteriores|Assistência social|Previdência social|Saúde|Trabalho|Educação|Cultura|Direitos da cidadania|Urbanismo|Habitação|Saneamento|Gestão ambiental|Ciência e tecnologia|Agricultura|Organização agrária|Indústria|Comércio e serviços|Comunicações|Energia|Transporte|Desporto e lazer|Encargos especiais".split(
+            "|"
+        ),
+    )
+)
+FUNCOES[99] = "Reserva de contingência"
+
+
+def extrair(itens, ibge, ano, mes, classe):
+    linhas = []
+    for r in itens:
+        if (
+            str(r["cod_ibge"]),
+            r["exercicio"],
+            r["mes_referencia"],
+            r["classe_conta"],
+            r["tipo_matriz"],
+            r["tipo_valor"],
+        ) != (str(ibge), ano, mes, classe, "MSCC", "ending_balance"):
+            raise ValueError("Referência incompatível")
+        conta = str(r["conta_contabil"])
+        if classe == 5:
+            if not conta.startswith(("52111", "52112", "52211")):
+                continue
+        elif not conta.startswith(
+            (
+                "6211",
+                "6212",
+                "6213",
+                "62211",
+                "62212",
+                "6221301",
+                "6221302",
+                "6221303",
+                "6221304",
+            )
+        ):
+            continue
+        v = Decimal(str(r["valor"])) * 100
+        if (
+            not v.is_finite()
+            or v < 0
+            or v != int(v)
+            or r["natureza_conta"] not in ("D", "C")
+        ):
+            raise ValueError("Saldo inválido")
+        v = int(v) * (1 if r["natureza_conta"] == ("D" if classe == 5 else "C") else -1)
+        rec = conta[1:3] == "21"
+        fonte = str(r.get("fonte_recursos") or "")
+        if len(fonte) == 4:
+            fonte = fonte[0] + "." + fonte[1:]
+        fun = str(r.get("funcao") or "").zfill(2)
+        sub = str(r.get("subfuncao") or "").zfill(3)
+        natureza = str(r.get("natureza_receita" if rec else "natureza_despesa") or "")
+        exe = v if conta.startswith(("6212", "6213", "62213")) else 0
+        liq = v if conta.startswith(("6221303", "6221304")) else 0
+        pago = v if conta.startswith("6221304") else 0
+        linhas.append(
+            [
+                "rec" if rec else "des",
+                str(r.get("poder_orgao") or ""),
+                fonte,
+                fun,
+                sub,
+                natureza,
+                v if classe == 5 else 0,
+                v if classe == 6 else 0,
+                exe,
+                liq,
+                pago,
+            ]
+        )
+    if not linhas:
+        return pd.DataFrame()
+    cols = ["grupo", *DIMS]
+    df = (
+        pd.DataFrame(linhas, columns=cols + COLS)
+        .groupby(cols, as_index=False)[COLS]
+        .sum()
+    )
+    return df.assign(ibge=str(ibge), ano=ano, mes=mes, classe=classe)
+
+
+def obter(ibge, ano, mes, classe):
+    params = dict(
+        id_ente=ibge,
+        an_referencia=ano,
+        me_referencia=mes,
+        co_tipo_matriz="MSCC",
+        classe_conta=classe,
+        id_tv="ending_balance",
+    )
+    itens = []
+    for _ in range(40):
+        r = requests.get(
+            fiscal.API + "msc_orcamentaria", params=params, timeout=(6, 25)
+        )
+        r.raise_for_status()
+        d = r.json()
+        if int(d.get("offset", 0)) != len(itens):
+            raise ValueError("Página repetida")
+        itens.extend(d["items"])
+        if d["hasMore"] is False:
+            return extrair(itens, ibge, ano, mes, classe)
+        if not d["items"]:
+            break
+        params["offset"] = len(itens)
+    raise ValueError("MSC incompleta")
+
+
+def atualizar(ibge, ano, fim, meses):
+    def ler(chave):
+        m, c = chave
+        try:
+            return db.consulta(
+                ibge, ano, m, "msc" + str(c), lambda: obter(ibge, ano, m, c)
+            )
+        except (
+            requests.RequestException,
+            ArithmeticError,
+            KeyError,
+            ValueError,
+            TypeError,
+        ):
+            return None
+
+    chaves = [(fim, 6), (fim, 5)] + [
+        (m, 6) for m in sorted(set(meses), reverse=True) if 0 < m < fim
+    ]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return {
+            (m, "msc" + str(c)): df
+            for (m, c), df in zip(chaves, pool.map(ler, chaves))
+            if df is not None and not df.empty
+        }
+
+
+_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="matriz")
+
+
+@st.fragment(run_every=3)
+def acompanhar(chave):
+    job = st.session_state.get(chave)
+    if not hasattr(job, "done"):
+        return
+    if job.done():
+        try:
+            st.session_state[chave] = job.result()
+        except Exception:
+            st.session_state[chave] = {}
+        st.rerun()
+    st.caption("Conferindo fontes, funções e competências na matriz do Siconfi…")
+
+
+def carregar(p):
+    ibge, ano, fim = p["ibge"], p["ano"], p["fim"]
+    chave = f"orc_msc_{ibge}_{ano}_{fim}"
+    if chave not in st.session_state:
+        meses = range(1, fim + 1)
+        st.session_state[chave] = _pool.submit(atualizar, ibge, ano, fim, meses)
+    dados = st.session_state[chave]
+    if hasattr(dados, "done"):
+        acompanhar(chave)
+        dados = db.carregar_lote(ibge, ano, 1, fim, TIPOS)
+    return dict(p, matriz=dados)
+
+
+def recorte(p, mes, classe=6):
+    df = p.get("matriz", {}).get((mes, "msc" + str(classe)))
+    if df is None or df.empty:
+        return None
+    if p.get("orgao"):
+        if tcesp.categoria(p["orgao"]) != "Câmara":
+            return None
+        df = df[df.poder.eq("20231")]
+    if p.get("filtro_fonte"):
+        campo, cod = p["filtro_fonte"]
+        if campo != "Fonte STN":
+            return None
+        df = df[df.fonte.eq(cod)]
+    return df if len(df) else None
+
+
+def totais(p, m):
+    df = recorte(p, m)
+    v = {}
+    if df is None:
+        return v
+    for k, nomes in (
+        ("rec", ["Receita arrecadada"]),
+        ("des", ["Empenhada", "Liquidada", "Paga"]),
+    ):
+        tab = df[df.grupo.eq(k)]
+        if len(tab):
+            for col, n in zip(COLS[2:], nomes):
+                v[n] = int(tab[col].sum())
+    return v
+
+
+def movimentos(p, m):
+    atual = totais(p, m)
+    if m == 1:
+        return {k: v / 100 for k, v in atual.items()}
+    ant = totais(p, m - 1)
+    return {k: (v - ant[k]) / 100 for k, v in atual.items() if k in ant}
+
+
+def quadros(p):
+    if p.get("inicio", 1) != 1:
+        return []
+    fim = p["fim"]
+    a, b = recorte(p, fim, 5), recorte(p, fim)
+    if b is None:
+        return []
+    saida = []
+    for k, campo, titulo in [
+        ("rec", "fonte", "Receitas por fonte STN"),
+        ("des", "fonte", "Despesas por fonte STN"),
+        ("des", "funcao", "Despesas por função"),
+        ("des", "subfuncao", "Despesas por função e subfunção"),
+    ]:
+        tab = b[b.grupo.eq(k)]
+        if tab.empty:
+            continue
+        chave = ["funcao", "subfuncao"] if campo == "subfuncao" else [campo]
+        cols = COLS[:3] if k == "rec" else COLS
+        inic = a[a.grupo.eq(k)] if a is not None else None
+        base = pd.concat([tab, inic], ignore_index=True).groupby(chave)[cols].sum()
+
+        def valores(r):
+            return [
+                (
+                    fmt(int(r[c]) / 100)
+                    if c != "inicial" or inic is not None and len(inic)
+                    else "—"
+                )
+                for c in cols
+            ]
+
+        linhas = []
+        for cod, r in base.iterrows():
+            rotulo = cod or "Sem classificação"
+            if campo == "funcao" and cod.isdecimal():
+                rotulo = cod + " • " + FUNCOES.get(int(cod), "Outras")
+            if campo == "subfuncao":
+                rotulo = " / ".join(cod)
+            linhas.append([rotulo, *valores(r)])
+        linhas.append(["Total", *valores(base.sum())])
+        nota = "Siconfi • MSC orçamentária acumulada. Classes 5 e 6. Fontes STN sem conversão para os códigos locais do AUDESP. Não somar estes quadros entre si."
+        if inic is None or inic.empty:
+            nota += " Orçamento inicial indisponível."
+        nota += " " + db.aviso(a, b)
+        saida.append(
+            (
+                titulo,
+                [
+                    {
+                        "fonte": "Fonte STN",
+                        "funcao": "Função",
+                        "subfuncao": "Função / subfunção",
+                    }[campo],
+                    "Inicial",
+                    "Atualizada",
+                    *(
+                        ["Arrecadada"]
+                        if k == "rec"
+                        else ["Empenhada", "Liquidada", "Paga"]
+                    ),
+                ],
+                linhas,
+                nota,
+            )
+        )
+    return saida
+
+
+def selecao(p):
+    """Transforma os saldos da STN em linhas de conferência sob o mesmo filtro."""
+    if p.get("inicio") != 1 or (p.get("filtro_fonte") or [None])[0] != "Fonte STN":
+        return p
+    import orcamento
+
+    fim = p["fim"]
+    df = recorte(p, fim)
+    if df is None:
+        return p
+    ant = recorte(p, fim, 5)
+    quadros = dict(p.get("quadros", {}))
+    mensal = movimentos(p, fim)
+    for k in ("rec", "des"):
+        if k in quadros:
+            continue
+        tab = df[df.grupo.eq(k)]
+        if tab.empty:
+            continue
+        ini = ant[ant.grupo.eq(k)] if ant is not None else None
+        tab = pd.concat([tab, ini]).groupby("natureza", as_index=False)[COLS].sum()
+        tabela = pd.DataFrame(
+            {
+                "Código": tab.natureza,
+                "Fonte STN": p["filtro_fonte"][1],
+                "Fonte de recurso": "",
+                "Órgão": p.get("orgao") or "Consolidado",
+            }
+        )
+        for campo, valor in zip(
+            orcamento.CAMPOS[k],
+            ["inicial", "atualizada", None, "execucao", "liquidada", "paga"],
+        ):
+            tabela[campo] = (
+                tab[valor]
+                if valor and (valor != "inicial" or ini is not None and not ini.empty)
+                else None
+            )
+        quadros[k] = tabela
+    return dict(p, quadros=quadros, msc_mensal=mensal)
+
+
+def complementar(p, d, paginas, titulos):
+    visoes = quadros(p)
+    if visoes:
+        a = fiscal.anexo(d, 1)
+        dot = fiscal.cel(a, "TotalDespesas", "DOTAÇÃO ATUALIZADA.*")
+        des = recorte(p, p["fim"])
+        delta = fiscal.calc(
+            int(des.loc[des.grupo == "des", "atualizada"].sum()) / 100, dot
+        )
+        pago = fiscal.conta(a)[2]
+        diferenca = fiscal.calc(
+            int(des.loc[des.grupo == "des", "paga"].sum()) / 100, pago
+        )
+        if (delta or diferenca) and not p.get("orgao") and not p.get("filtro_fonte"):
+            visoes = [
+                (
+                    (
+                        *q[:3],
+                        q[3]
+                        + " Conciliar MSC menos RREO."
+                        + (f" Dotação atualizada R$ {fmt(delta)}." if delta else "")
+                        + (f" Pagamentos R$ {fmt(diferenca)}." if diferenca else ""),
+                    )
+                    if q[0].startswith("Despesas")
+                    else q
+                )
+                for q in visoes
+            ]
+        if any(q[0] == "Despesas por fonte STN" for q in visoes):
+            for pagina in paginas:
+                pagina[:] = [
+                    q
+                    for q in pagina
+                    if not (
+                        q[0] == "Despesas por fonte"
+                        and q[2][0][0] == "Sem fonte identificada"
+                    )
+                ]
+        paginas.append(visoes)
+        titulos.append("Fontes STN, funções e subfunções")
