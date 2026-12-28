@@ -375,7 +375,9 @@ def projetar(atual, historico, taxa, mes):
         return atual
     if None in (atual, historico, taxa):
         return None
-    return soma(atual, round(historico * (1 + taxa / 100), 2))
+    from decimal import Decimal, ROUND_HALF_UP
+    futuro = Decimal(str(historico)) * (1 + Decimal(str(taxa)) / 100)
+    return soma(atual, float(futuro.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)))
 
 
 def encerramento_anterior(ibge, ano, b):

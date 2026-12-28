@@ -516,11 +516,15 @@ def metodologia():
             ],
             [
                 "Projeção",
-                "Somente meses futuros recebem correção. IPCA abaixo de 1,5% usa 1,5%, acima de 4,5% usa 4,5%, demais casos usam 3%.",
+                "Só a receita futura recebe correção. IPCA abaixo de 1,5% usa 1,5%, acima de 4,5% usa 4,5%, demais casos usam 3%.",
             ],
             [
-                "Histórico opcional",
-                "Receita acumulada mais os mesmos meses do ano anterior corrigidos pela taxa informada.",
+                "Receita projetada",
+                "Acumulado + receita dos meses em aberto do ano anterior corrigida. Sem histórico, usa a média mensal corrigida.",
+            ],
+            [
+                "Cenários de despesa",
+                "Ao empenhado, acrescente a dotação atualizada ÷ 12 ou os empenhos ÷ meses decorridos, vezes os meses restantes.",
             ],
             [
                 "Despesa",

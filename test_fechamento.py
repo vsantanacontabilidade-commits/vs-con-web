@@ -80,3 +80,22 @@ class TestFechamento(unittest.TestCase):
         )
         self.assertEqual(q[2][8][1], "530,00")
         self.assertEqual(q[2][8][2], "—")
+
+    def test_cenarios_outubro(self):
+        self.assertEqual(fe.ap.projetar(1, 1, 4.5, 10), 2.05)
+        dot, media = fe.cenarios_despesa(10, 304209617.41, 226597682.33, 254640244.22)
+        self.assertEqual(dot[1:], (50701602.90, 277299285.23, -22659041.01))
+        self.assertEqual(media[1:], (45319536.47, 271917218.80, -17276974.58))
+        self.assertEqual(fe.cenarios_despesa(12, None, 9, 13)[0][1:], (0, 9, 4))
+        self.assertIsNone(fe.cenarios_despesa(8, None, 8, 18)[0][2])
+        self.assertEqual(fe.cenarios_despesa(8, None, 8, 18)[1][2], 12)
+
+    def test_receita_sazonal(self):
+        p = dict(ano=2026, fim=10, ibge="3502903", taxa_cenario=4.5)
+        with patch("fechamento.f.conta", side_effect=[[100], [130]]), patch(
+            "fechamento.st.number_input", side_effect=lambda *a, **kw: kw["value"]
+        ), patch("fechamento.st.caption"):
+            self.assertEqual(
+                fe.parametros(p, pd.DataFrame(), pd.DataFrame()), (4.5, 30)
+            )
+        self.assertIsNone(fe.parametros(dict(p, fim=12), None, None))

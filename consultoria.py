@@ -230,7 +230,7 @@ def avaliar(paginas, comparativo, periodo):
                         achados.append(
                             [
                                 (
-                                    "Fechamento estimado"
+                                    "Cenário • " + r[0].split(" • ")[-1]
                                     if "Projeções" in titulo
                                     else "Fechamento"
                                 ),
@@ -240,7 +240,7 @@ def avaliar(paginas, comparativo, periodo):
                         if r[-1] == "Déficit":
                             alerta(
                                 1,
-                                "Fechamento",
+                                r[0],
                                 r[-1] + " de R$ " + r[1].lstrip("-"),
                                 "Simular medidas de ajuste antes de novos compromissos.",
                             )

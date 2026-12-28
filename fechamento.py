@@ -44,33 +44,121 @@ def parametros(p, ant, dez):
     if fim == 12:
         return None
     chave = str((p["ibge"], p["ano"], fim))
-    a, z = [f.conta(f.anexo(x, 1)) for x in (ant, dez)]
-    mov = faltantes(p) if any(x is None for x in [*a, *z]) else {}
-    bases = [
-        f.calc(x, y) if None not in (x, y) else mov.get(k)
-        for x, y, k in zip(z, a, ("Receita arrecadada", "Empenhada", "Paga"))
-    ]
-    if not st.toggle(
-        "Usar os meses equivalentes do exercício anterior", True, key="hist" + chave
-    ):
-        return None
+    a, z = [f.conta(f.anexo(x, 1))[0] for x in (ant, dez)]
+    base = f.calc(z, a)
+    if base is None:
+        base = faltantes(p).get("Receita arrecadada")
     st.caption(
-        f"Movimentos de {fim+1:02d} a 12/{p['ano']-1}. Ajuste somente se tiver valores conferidos."
+        f"Arrecadação de {fim+1:02d} a 12/{p['ano']-1}. O sistema corrige somente esses meses. Confira a base antes de alterá-la."
     )
-    entradas = [
-        col.number_input(label, value=x, format="%.2f", key=f"{chave}_{label}_{x}")
-        for col, label, x in zip(
-            st.columns(3),
-            ["Arrecadação anterior", "Empenhos anteriores", "Pagamentos anteriores"],
-            bases,
-        )
-    ]
-    if entradas[0] is None:
+    valor = st.number_input(
+        "Arrecadação dos meses equivalentes (R$)",
+        value=base,
+        format="%.2f",
+        key=f"historico_{chave}_{base}",
+    )
+    if valor is None:
         st.caption(
             "Sem histórico completo de receita. Aplicada a média mensal do ano atual."
         )
         return None
-    return (p["taxa_cenario"], *entradas)
+    return (p["taxa_cenario"], valor)
+
+
+def cenarios_despesa(mes, dotacao, empenhado, receita):
+    from decimal import Decimal, ROUND_HALF_UP
+
+    if not 1 <= mes <= 12:
+        raise ValueError("Mês inválido")
+
+    def parcela(base, divisor):
+        if mes == 12:
+            return 0.0
+        if base is None:
+            return None
+        return float(
+            (Decimal(str(base)) * (12 - mes) / divisor).quantize(
+                Decimal(".01"), rounding=ROUND_HALF_UP
+            )
+        )
+
+    saida = []
+    for nome, base, divisor in [
+        ("Dotação atualizada", dotacao, 12),
+        ("Média dos empenhos", empenhado, mes),
+    ]:
+        novos = parcela(base, divisor)
+        anual = ap.soma(empenhado, novos)
+        saida.append((nome, novos, anual, f.calc(receita, anual)))
+    return saida
+
+
+def projecoes(
+    mes, dotacao, empenhado, receita, realizada, previsao, taxa, historico, ano
+):
+    def situacao(v, positivo, negativo):
+        if v is None:
+            return "Pendente"
+        return positivo if v > 0 else negativo if v < 0 else "Equilíbrio"
+
+    diferenca = f.calc(receita, previsao)
+    linhas = [
+        [
+            "Arrecadação",
+            fmt(receita),
+            fmt(realizada),
+            fmt(f.calc(receita, realizada)),
+            situacao(diferenca, "Excesso", "Frustração"),
+        ]
+    ]
+    if mes == 12:
+        nota = "Exercício encerrado. Valores realizados até dezembro."
+    else:
+        periodo = "dezembro" if mes == 11 else ap.MESES[mes] + " a dezembro"
+        origem = (
+            f"R$ {fmt(historico)} de {periodo}/{ano-1}"
+            if historico is not None and ano
+            else "média mensal do ano atual × meses restantes"
+        )
+        nota = f"Receita futura = {origem}, com correção de {fmt(taxa)}%. "
+        nota += f"Novos empenhos = dotação atualizada ÷ 12 × {12-mes} ou empenhado ÷ {mes} × {12-mes}. Sem correção da despesa. "
+    for nome, novos, total, saldo in cenarios_despesa(mes, dotacao, empenhado, receita):
+        metodo = nome.lower() if mes < 12 else "realizado"
+        delta = f.calc(total, dotacao)
+        linhas.append(
+            [
+                "Empenhos • " + metodo,
+                fmt(total),
+                fmt(empenhado),
+                fmt(novos),
+                (
+                    situacao(delta, "Acima da dotação", "Abaixo da dotação")
+                    if delta != 0
+                    else "Na dotação"
+                ),
+            ]
+        )
+        linhas.append(
+            [
+                "Resultado • " + metodo,
+                fmt(saldo),
+                fmt(f.calc(realizada, empenhado)),
+                fmt(f.calc(f.calc(receita, realizada), novos)),
+                situacao(saldo, "Superávit", "Déficit"),
+            ]
+        )
+        if mes == 12:
+            break
+    if mes < 12:
+        nota += " Cada resultado é a arrecadação menos os empenhos do cenário. Os cenários são alternativos."
+    if dotacao is not None:
+        nota += f" Dotação atualizada de R$ {fmt(dotacao)}."
+    return (
+        "Projeções para 31/12" if mes < 12 else "Encerramento em 31/12",
+        ["Indicador", "Até 31/12", "Acumulado", "Meses em aberto", "Leitura"],
+        linhas,
+        nota,
+    )
 
 
 def quadro(p, atual, ant, dez, cenario, saldos):
@@ -123,6 +211,27 @@ def quadro(p, atual, ant, dez, cenario, saldos):
     linha(f"Arrecadado até {m:02d}/{ano-1}", rec(a), antes)
     if m < 12:
         linha(f"Arrecadado de {m+1:02d} a 12/{ano-1}", base, resto)
+    if m < 12 and cenario:
+        mensais = []
+        for i in range(m + 1, 13):
+            anterior = p.get("anterior", {})
+            if (i, "receitas") not in anterior.get("partes", {}):
+                break
+            v = consultoria.movimentos(
+                dict(p, ano=ano - 1, inicio=i, fim=i, tcesp=anterior)
+            ).get("Receita arrecadada")
+            if v is None:
+                break
+            mensais.append((i, v))
+        if len(mensais) == 12 - m and ap.soma(*[v for _, v in mensais]) == cenario[1]:
+            for i, v in mensais:
+                linha(
+                    f"  {ap.MESES[i-1].capitalize()}/{ano-1} • TCE-SP",
+                    v,
+                    consultoria.movimentos(
+                        dict(tes, ano=ano - 1, inicio=i, fim=i, tcesp=p["anterior"])
+                    ).get("Receita arrecadada"),
+                )
     linha(f"Realizado em {ano-1}", rec(b), anual)
     linha(
         f"Excesso (+) ou frustração (-) • {ano-1}",

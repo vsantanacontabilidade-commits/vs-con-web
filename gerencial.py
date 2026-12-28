@@ -486,83 +486,14 @@ def quadros(
             else "Cálculo pelo Anexo 6 quando disponível. " + q6[3]
         ),
     )
-    pr, pe = f.proj(rec, b), f.proj(emp, b)
-    if taxa_projecao is not None:
-        pr = an.anual(rec, 2 * b, taxa_projecao)
-    if cenario is not None and b < 6:
-        taxa, ar, ae, pg = cenario
-        pr = ap.projetar(rec, ar, taxa, b * 2)
-        pe = ap.projetar(emp, ae, taxa, b * 2)
-    proj = []
-    for n, v, base, mais, menos in [
-        ("Arrecadação", pr, previsao, "Excesso", "Frustração"),
-        ("Empenhos", pe, dot, "Acima da dotação", "Abaixo da dotação"),
-    ]:
-        dif = f.calc(v, base)
-        proj.append(
-            [
-                n,
-                fmt(v),
-                fmt(base),
-                fmt(dif),
-                posicao(dif, mais, menos) if dif != 0 else "Igual ao orçamento",
-            ]
-        )
-    resultado = f.calc(pr, pe)
-    proj.append(
-        [
-            "Resultado • receita menos empenhos",
-            fmt(resultado),
-            "—",
-            "—",
-            posicao(resultado, "Superávit", "Déficit"),
-        ]
+    taxa = cenario[0] if cenario else (taxa_projecao or 0.0)
+    historico = cenario[1] if cenario else None
+    pr = (
+        ap.projetar(rec, historico, taxa, b * 2)
+        if historico is not None
+        else an.anual(rec, b * 2, taxa)
     )
-    nota = (
-        "Média mensal acumulada × 12, sem ajuste sazonal. Estimativa de "
-        if b < 6
-        else "Exercício encerrado. Resultado de "
-    )
-    if cenario is not None and b < 6:
-        nota = (
-            f"Meses restantes de {ano - 1} corrigidos por {pct(taxa)}. Estimativa de "
-        )
-    if taxa_projecao is not None and cenario is None and b < 6:
-        nota = f"Receita futura corrigida em {pct(taxa_projecao)}. Empenhos pela média mensal. Estimativa de "
-    nota += (
-        posicao(resultado, "superávit", "déficit").lower()
-        + " de R$ "
-        + fmt(abs(resultado))
-        + "."
-        if resultado is not None
-        else "resultado indisponível."
-    )
-    if b < 6 and pr is not None and emp is not None:
-        margem = f.calc(pr, emp)
-        nota += (
-            f" Para equilíbrio, a margem sobre os empenhos atuais é de R$ {fmt(margem)}."
-            if margem >= 0
-            else f" Os empenhos atuais já excedem a receita estimada em R$ {fmt(-margem)}."
-        )
-    if cenario is not None and b < 6:
-        proj_pag = ap.projetar(pago, pg, taxa, b * 2)
-        fluxo = f.calc(pr, proj_pag)
-        if fluxo is not None:
-            nota += f" Receita menos pagamentos projetados de R$ {fmt(fluxo)}."
-    if b < 6 and resultado is not None and resultado < 0:
-        nota += " Reavaliar a programação e o risco às metas da LDO (LRF, art. 9º)."
-    q7 = (
-        ("Projeções para 31/12" if b < 6 else "Encerramento em 31/12"),
-        [
-            "Indicador",
-            "Estimativa" if b < 6 else "Realizado",
-            "Orç. atualizado",
-            "Diferença",
-            "Leitura",
-        ],
-        proj,
-        nota,
-    )
+    q7 = fechamento.projecoes(2 * b, dot, emp, pr, rec, previsao, taxa, historico, ano)
     return [[q1, q2, q3, q4], [q5, q6, q7]]
 
 
@@ -1108,7 +1039,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         if recorte and recorte.get("orgao"):
             perfil = tcesp.categoria(recorte["orgao"])
             if perfil != "Prefeitura":
-                temas = {"Despesa", "Créditos", "Restos a pagar"}
+                temas = {"Despesa", "Cenários de despesa", "Créditos", "Restos a pagar"}
                 temas.update(
                     {"Pessoal"}
                     if perfil == "Câmara"
@@ -1529,9 +1460,10 @@ def analise_recorte(p, municipal=None, referencia=None):
     nomes = ["Receita arrecadada", "Empenhada", "Liquidada", "Paga"]
     if not any(v.get(n) is not None for n in nomes):
         return []
+    base_hist = None
+    taxa = p.get("taxa_cenario", 3.0)
     if "Receita arrecadada" in proj:
         base_hist = fechamento.faltantes(p).get(nomes[0]) if p["fim"] < 12 else None
-        taxa = p.get("taxa_cenario", 3.0)
         proj[nomes[0]] = (
             ap.projetar(v[nomes[0]], base_hist, taxa, p["fim"])
             if base_hist is not None
@@ -1592,7 +1524,7 @@ def analise_recorte(p, municipal=None, referencia=None):
         calculo = subtracao(v.get(x), v.get(y)) if atual is not None else "—"
         saldos.append([nome, calculo, fmt(atual), ler(atual), fmt(futuro), ler(futuro)])
     obs = (
-        "Projeção pela média de janeiro até o mês final. Sem série completa, a estimativa fica em branco."
+        "Despesa pela média mensal executada. Receita pelos meses equivalentes corrigidos ou, sem histórico, pela média corrigida."
         if p["fim"] < 12
         else "Em dezembro a última coluna mostra o realizado desde janeiro, se completo."
     )
@@ -1649,6 +1581,25 @@ def analise_recorte(p, municipal=None, referencia=None):
                 proj[nomes[0]],
                 p["fim"],
                 p.get("meta_periodo"),
+            )
+        )
+    if (
+        p["inicio"] == 1
+        and p["fim"] < 12
+        and "Empenhada" in proj
+        and perfil != "Câmara"
+    ):
+        pagina.append(
+            fechamento.projecoes(
+                p["fim"],
+                v.get("Dotação atualizada"),
+                v["Empenhada"],
+                proj.get(nomes[0]),
+                v.get(nomes[0]),
+                v.get("Previsão atualizada"),
+                taxa,
+                base_hist,
+                p["ano"],
             )
         )
     paginas = [pagina]

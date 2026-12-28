@@ -1028,6 +1028,7 @@ def resumo_orgao(p):
             "Receita até 31/12",
             "Excesso ou frustração de receita",
             "Comparação com o orçamento",
+            "Projeções para 31/12",
         )
     ]
     if projecoes:
