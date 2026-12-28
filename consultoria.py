@@ -275,6 +275,17 @@ def avaliar(paginas, comparativo, periodo):
                             "Distância da meta anual de R$ " + r[3].lstrip("-"),
                             "Revisar a trajetória até o encerramento.",
                         )
+            elif titulo.startswith("Duodécimos •"):
+                for r in linhas:
+                    if r[-1] == "Divergência":
+                        alerta(
+                            1,
+                            "Repasse " + r[0],
+                            "Documento diferente da MSC",
+                            "Conciliar o repasse com o extrato da Câmara.",
+                        )
+                    if r[-1] == "Pendente":
+                        lacunas.append("Repasses à Câmara")
             elif titulo.startswith(("Suplementação", "Câmara •")):
                 for r in linhas:
                     if r[-1] == "Pendente":

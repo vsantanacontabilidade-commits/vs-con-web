@@ -12,6 +12,8 @@ import acesso
 import historico
 import fiscal
 import dados_abertos
+import repasses
+import tcesp
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +60,22 @@ def atualizar(ibge, hoje):
             return False
 
     rreo = ler(2, "", "B")
+    y, per = periodo(2)
+    for corte_ant in {per, 6}:
+        try:
+            fiscal.consultar_oficial(ibge, y - 1, corte_ant)
+        except Exception:
+            log.warning("RREO anterior indisponível para %s.", ibge)
+    # A rotina diária completa o comparativo anterior gradualmente após a janela prioritária.
+    if len(novos) == 24 and not tcesp.espera():
+        recebidas = db.carregar_lote(ibge, ano - 1, 1, fim, ("receitas",))
+        faltantes = [m for m in range(1, fim + 1) if (m, "receitas") not in recebidas]
+        for m in faltantes[:3]:
+            df, _ = tcesp.mensal(slug, ano - 1, m, "receitas")
+            if df is None:
+                break
+            db.salvar(ibge, ano - 1, m, "receitas", df)
+
     rgf = [ler(4, poder, "Q") or ler(6, poder, "S") for poder in ("E", "L")]
     try:
         rcl = db.rcl(
@@ -70,7 +88,12 @@ def atualizar(ibge, hoje):
         )
     except Exception:
         completa = False
-    return f"Até {fim:02d}/{ano} • TCE-SP {len(novos)}/24 • RCL {'completa' if completa else 'pendente'} • RREO {'recebido' if rreo else 'pendente'} • RGF {sum(rgf)}/2"
+    try:
+        recebidos, reservas = repasses.carregar(ibge, ano, fim)
+        msc = f"{len(recebidos)}/{fim} ({len(reservas)} em reserva)"
+    except Exception:
+        msc = "pendente"
+    return f"Até {fim:02d}/{ano} • TCE-SP {len(novos)}/24 • RCL {'completa' if completa else 'pendente'} • RREO {'recebido' if rreo else 'pendente'} • RGF {sum(rgf)}/2 • Câmara {msc}"
 
 
 def executar():

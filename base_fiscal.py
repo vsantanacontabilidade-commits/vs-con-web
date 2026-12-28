@@ -87,6 +87,17 @@ def gravar(ibge, ano, periodo, tipo, df, inicio=None):
         ):
             return False
         df = df[[k for k in df if k in COLUNAS]]
+    elif tipo == "msc_camara":
+        if (
+            len(df) != 1
+            or set(df.columns) != {"ibge", "ano", "mes", "centavos"}
+            or tuple(df.iloc[0][k] for k in ("ibge", "ano", "mes"))
+            != (ibge, ano, periodo)
+            or not 1 <= periodo <= 12
+            or not pd.api.types.is_integer_dtype(df.centavos)
+            or df.centavos.isna().any()
+        ):
+            return False
     elif tipo == "rcl":
         if (
             not df.iloc[:, 0].eq(f"{periodo:02d}/{ano}").all()

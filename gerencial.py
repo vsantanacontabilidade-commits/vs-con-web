@@ -23,6 +23,8 @@ import coleta
 import tcesp
 import analises as an
 import consultoria
+import fechamento
+import repasses
 import base_fiscal as db
 
 
@@ -574,7 +576,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         paginas = ordenar(paginas)
     mes = 2 * b if recorte is None else recorte["fim"]
     titulos = (
-        ["Resultados e projeções", "Limites e execução"]
+        ["Resultados e restos a pagar", "Limites e execução"]
         if recorte is None
         else ["Análise do recorte", "Referência municipal"]
     )
@@ -994,7 +996,34 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
     escolha, acoes = saida.columns([1, 1], vertical_alignment="bottom")
     selecao = escolha.selectbox(
         "PDF e impressão",
-        ["Relatório completo", "Relatório resumido", *opcoes, *quadros_avulsos],
+        (
+            [
+                "Relatório resumido",
+                *[
+                    x
+                    for x in (
+                        "Projeção até 31/12",
+                        "Duodécimos da Câmara",
+                        "Parecer técnico • minuta",
+                    )
+                    if x in opcoes
+                ],
+                "Relatório completo",
+                *[
+                    x
+                    for x in opcoes
+                    if x
+                    not in (
+                        "Projeção até 31/12",
+                        "Duodécimos da Câmara",
+                        "Parecer técnico • minuta",
+                    )
+                ],
+                *quadros_avulsos,
+            ]
+            if not recorte
+            else ["Relatório completo", "Relatório resumido", *opcoes, *quadros_avulsos]
+        ),
         key="saida_" + str((ibge, ano, b, titulos)),
     )
     if selecao == "Relatório resumido":
@@ -1081,91 +1110,6 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         for item in ("pack", "arquivo_atual", "pdf_atual", "resumo_chave"):
             ss.pop(item, None)
         ss.ctx = ctx
-    extras = st.container(horizontal=True)
-    with extras:
-        documentos = controles.entrada(nome, ano, 2 * b)
-    if documentos is None:
-        return
-    with extras.popover("Apurar com balancetes"):
-        st.write(
-            "Envie o balancete da receita por fonte 01 e o AGRREO municipal em PDF no leiaute compatível, ou o modelo preenchido em CSV ou Excel."
-        )
-        st.caption(
-            "Informe os acumulados elegíveis líquidos de estornos, sem duplicar totais. Até outubro, use liquidações. Em dezembro, informe os ajustes de restos a pagar, disponibilidade e deduções. Registre zero somente quando conferido."
-        )
-        st.download_button(
-            "Baixar modelo de rubricas",
-            ap.modelo(nome, ano, 2 * b),
-            "Rubricas.csv",
-            "text/csv",
-            on_click="ignore",
-        )
-        arquivos = st.file_uploader(
-            "Documentos para cálculo",
-            type=["pdf", "csv", "xlsx"],
-            accept_multiple_files=True,
-            key=f"rubricas_{ibge}_{ano}_{b}",
-            max_upload_size=15,
-        )
-    saldos = {}
-    if arquivos:
-        try:
-            saldos = ap.importar(arquivos, nome, ano, 2 * b)
-        except Exception as e:
-            st.error(
-                str(e)
-                if isinstance(e, ValueError)
-                and str(e).startswith(
-                    (
-                        "Bases municipais",
-                        "Rubrica repetida",
-                        "No encerramento",
-                        "Inclua também",
-                    )
-                )
-                else "Confira município, período, rubricas e leiaute dos documentos. Os dados não foram incorporados."
-            )
-            return
-        st.caption(
-            f"{len(saldos)} rubricas dos arquivos selecionados. Confira as bases e os valores computados."
-        )
-    cenario = None
-    if b < 6:
-        with extras.popover("Projeção até 31/12"):
-            if st.toggle("Usar histórico corrigido", key=f"op_{chave}"):
-                st.caption(
-                    f"Use apenas os movimentos de {2 * b + 1:02d} a 12/{ano - 1}. A taxa é uma hipótese ajustável, sem correção automática do realizado."
-                )
-                if st.button("Obter meses equivalentes no Siconfi"):
-                    try:
-                        ss["ant_" + str(chave)] = ap.encerramento_anterior(ibge, ano, b)
-                    except (requests.RequestException, ValueError, TypeError, KeyError):
-                        st.warning(
-                            "Não foi possível obter o histórico. Preencha os campos abaixo."
-                        )
-                bases = ss.get("ant_" + str(chave), (None, None, None))
-                taxa = st.number_input(
-                    "Correção anual (%)",
-                    value=3.0,
-                    min_value=-100.0,
-                    key="tx" + str(chave),
-                )
-                cenario = (
-                    taxa,
-                    *[
-                        st.number_input(
-                            label, value=x, format="%.2f", key=f"{chave}_{label}_{x}"
-                        )
-                        for label, x in zip(
-                            [
-                                "Arrecadação anterior",
-                                "Empenhos anteriores",
-                                "Pagamentos anteriores",
-                            ],
-                            bases,
-                        )
-                    ],
-                )
     ativo = ss.get("resumo_chave") == chave and "pack" in ss
     if buscar_col.button(
         "Atualizar consulta" if ativo else "Consultar dados oficiais",
@@ -1173,6 +1117,8 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         type="primary",
         disabled="busca_portal" in ss,
     ):
+        ss.pop(f"msc_{ibge}_{ano}_{2*b}", None)
+        ss.pop(f"comparativo_{ibge}_{ano}_12", None)
         ss.pop(f"comparativo_{ibge}_{ano}_{2*b}", None)
         base = dict(ibge=ibge, ano=ano, fim=2 * b, inicio=1, mun_nome=nome)
         coleta.iniciar(slug, base, ss.get("pack", {}))
@@ -1236,6 +1182,83 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     st.caption(
         "Valores em reais. Orçamento consolidado, pessoal por Poder e restos a pagar do Executivo."
     )
+    indicadores = st.container()
+    complementos = st.container()
+    with complementos.expander("Dados complementares e ajustes da projeção"):
+        extras = st.container(horizontal=True)
+        with extras:
+            documentos = controles.entrada(nome, ano, 2 * b)
+        if documentos is None:
+            return
+        with extras.popover("Apurar com balancetes"):
+            st.write(
+                "Envie o balancete da receita por fonte 01 e o AGRREO municipal em PDF no leiaute compatível, ou o modelo preenchido em CSV ou Excel."
+            )
+            st.caption(
+                "Informe os acumulados elegíveis líquidos de estornos, sem duplicar totais. Até outubro, use liquidações. Em dezembro, informe os ajustes de restos a pagar, disponibilidade e deduções. Registre zero somente quando conferido."
+            )
+            st.download_button(
+                "Baixar modelo de rubricas",
+                ap.modelo(nome, ano, 2 * b),
+                "Rubricas.csv",
+                "text/csv",
+                on_click="ignore",
+            )
+            arquivos = st.file_uploader(
+                "Documentos para cálculo",
+                type=["pdf", "csv", "xlsx"],
+                accept_multiple_files=True,
+                key=f"rubricas_{ibge}_{ano}_{b}",
+                max_upload_size=15,
+            )
+        saldos = {}
+        if arquivos:
+            try:
+                saldos = ap.importar(arquivos, nome, ano, 2 * b)
+            except Exception as e:
+                st.error(
+                    str(e)
+                    if isinstance(e, ValueError)
+                    and str(e).startswith(
+                        (
+                            "Bases municipais",
+                            "Rubrica repetida",
+                            "No encerramento",
+                            "Inclua também",
+                        )
+                    )
+                    else "Confira município, período, rubricas e leiaute dos documentos. Os dados não foram incorporados."
+                )
+                return
+            st.caption(
+                f"{len(saldos)} rubricas dos arquivos selecionados. Confira as bases e os valores computados."
+            )
+        import orcamento
+
+        orcamento.entrada(ss.pack)
+        ss.pack["taxa_cenario"], ss.pack["meta_periodo"] = an.parametros(ss.pack)
+        ant, dez = fechamento.anteriores(ss.pack)
+        cenario = fechamento.parametros(coleta.com_historico(ss.pack), ant, dez)
+        with st.popover("Saldos para a projeção financeira"):
+            st.caption(
+                "Informe saldos líquidos da mesma data e abrangência. Use zero apenas se confirmado."
+            )
+            caixas = fechamento.caixa(ss.pack)
+        with st.popover("Orçamento da Fonte 01"):
+            st.caption(
+                "Informe a previsão atualizada do Tesouro se precisar complementar a planilha. O valor digitado tem prioridade."
+            )
+            ss.pack["orcamentos_tesouro"] = [
+                st.number_input(
+                    f"Orçamento {y} (R$)",
+                    value=None,
+                    min_value=0.0,
+                    format="%.2f",
+                    key=f"tes_{ibge}_{ano}_{b}_{y}",
+                )
+                for y in (ano - 1, ano)
+            ]
+
     ss.base_gerencial = (ibge, ano, b, saldos)
     d, g, ref, leg = ss.retorno_fiscal
     visao = coleta.com_historico(ss.pack)
@@ -1248,22 +1271,45 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         st.warning(
             "Sem movimentos do TCE-SP. Confira as declarações disponíveis ou importe os arquivos do município."
         )
-    import orcamento
-
-    orcamento.entrada(ss.pack)
-    ss.pack["taxa_cenario"], ss.pack["meta_periodo"] = an.parametros(ss.pack)
     visao = coleta.com_historico(ss.pack)
     evolucao(visao)
     paginas = relatorio_municipal(visao, d, g, ref, leg, saldos, cenario, documentos)
     titulos = [
-        "Resultados e projeções",
+        "Resultados e restos a pagar",
         "Limites e execução",
         "TCE-SP e controles legais",
         "Movimentos do TCE-SP",
-        "Projeção e memória fiscal",
+        "Receita e memória fiscal",
         "Cálculo dos percentuais",
         "Fontes, créditos e emendas",
     ]
+    paginas[2].pop()
+    paginas.append(repasses.relatorio(visao, documentos))
+    titulos.append("Duodécimos da Câmara")
+    memoria, geral, tesouro = fechamento.quadro(visao, d, ant, dez, cenario, saldos)
+    paginas.append(
+        [
+            memoria,
+            paginas[0].pop(2),
+            paginas[4].pop(1),
+            fechamento.financeiro(visao, d, saldos, (geral, tesouro), caixas),
+        ]
+    )
+    titulos.append("Projeção até 31/12")
+    with indicadores:
+        for col, label, montante in zip(
+            st.columns(3),
+            [
+                "Receita até 31/12" if b == 6 else "Receita projetada",
+                "Excesso (+) ou frustração (-)",
+                "Repasses à Câmara • acumulado",
+            ],
+            [fmt(geral), memoria[2][-1][1], paginas[-2][0][2][-1][4]],
+        ):
+            col.metric(
+                label, "R$ " + montante if montante != "—" else "Pendente", border=True
+            )
+
     consultoria.incluir(visao, paginas, titulos, d)
     emitir(nome, ibge, ano, b, paginas, titulos)
     st.caption(
@@ -1416,8 +1462,12 @@ def analise_recorte(p, municipal=None, referencia=None):
     if not any(v.get(n) is not None for n in nomes):
         return []
     if "Receita arrecadada" in proj:
-        proj["Receita arrecadada"] = an.anual(
-            v["Receita arrecadada"], p["fim"], p.get("taxa_cenario", 3.0)
+        base_hist = fechamento.faltantes(p).get(nomes[0]) if p["fim"] < 12 else None
+        taxa = p.get("taxa_cenario", 3.0)
+        proj[nomes[0]] = (
+            ap.projetar(v[nomes[0]], base_hist, taxa, p["fim"])
+            if base_hist is not None
+            else an.anual(v[nomes[0]], p["fim"], taxa)
         )
     linhas = []
     for n in nomes:
@@ -1518,7 +1568,10 @@ def analise_recorte(p, municipal=None, referencia=None):
     if perfil != "Câmara" and p["inicio"] == 1 and nomes[0] in proj:
         pagina.append(
             an.receita_projetada(
-                [("Total", v[nomes[0]])], p["fim"], p.get("taxa_cenario", 3.0)
+                [("Total", v[nomes[0]])],
+                p["fim"],
+                taxa,
+                (taxa, base_hist) if base_hist is not None else None,
             )
         )
         pagina.append(
@@ -1614,14 +1667,39 @@ def evolucao(p):
             st.caption(
                 "O acumulado é interrompido no primeiro mês sem valor identificado em cada série."
             )
-        st.bar_chart(
-            serie,
-            x="Mês",
-            y=colunas,
-            stack=False,
-            color=["#164A79", "#05756A"][: len(colunas)],
-            y_label="Valores em R$",
+        modo = st.radio(
+            "Visualização",
+            ["Colunas", "Linhas", "Tabela"],
+            horizontal=True,
+            key="grafico_tipo",
         )
+        if len(colunas) == 2 and st.toggle("Mostrar receita menos despesa"):
+            serie["Saldo"] = serie[colunas[0]] - serie[colunas[1]]
+            colunas.append("Saldo")
+        cores = ["#164A79", "#05756A", "#B8550D"][: len(colunas)]
+        if modo == "Tabela":
+            st.dataframe(
+                serie[["Mês", *colunas]].assign(
+                    **{
+                        k: serie[k].map(lambda x: fmt(x) if pd.notna(x) else "—")
+                        for k in colunas
+                    }
+                ),
+                hide_index=True,
+            )
+        elif modo == "Linhas":
+            st.line_chart(
+                serie, x="Mês", y=colunas, color=cores, y_label="Valores em R$"
+            )
+        else:
+            st.bar_chart(
+                serie,
+                x="Mês",
+                y=colunas,
+                stack=False,
+                color=cores,
+                y_label="Valores em R$",
+            )
         st.caption(
             "Movimentos do TCE-SP ou arquivos mensais da seleção. Ausências ficam em branco. O gráfico não usa saldos anuais da planilha."
         )

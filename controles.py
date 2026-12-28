@@ -448,7 +448,7 @@ def suplementacao(v, sim=None):
 
 def entrada(nome, ano, mes):
     chave = f"controle_{nome}_{ano}_{mes}"
-    with st.popover("Duodécimos e suplementação"):
+    with st.popover("Importar controles e simular créditos"):
         st.write(
             "Complete os dados que não constam dos movimentos do TCE-SP. Use a LOA, a LDO, os atos de alteração e os registros de transferências financeiras."
         )

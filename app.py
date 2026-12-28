@@ -1006,11 +1006,26 @@ def resumo_orgao(p):
         v = gerencial.controles.entrada(p["mun_nome"], p["ano"], p["fim"])
         if v is None:
             return
-        pagina = [gerencial.controles.camara(v, p["ano"], p["fim"])]
-        if perfil != "Câmara":
-            pagina.append(gerencial.controles.suplementacao(v))
+        pagina = gerencial.repasses.relatorio(p, v)
         paginas.append(pagina)
-        titulos.append("Controles anuais • todas as fontes")
+        titulos.append("Duodécimos da Câmara")
+        if perfil != "Câmara":
+            paginas.append([gerencial.controles.suplementacao(v)])
+            titulos.append("Suplementação • todas as fontes")
+    projecoes = [
+        q
+        for q in paginas[0]
+        if q[0]
+        in (
+            "Receita até 31/12",
+            "Excesso ou frustração de receita",
+            "Comparação com o orçamento",
+        )
+    ]
+    if projecoes:
+        paginas[0] = [q for q in paginas[0] if q not in projecoes]
+        paginas.append(projecoes)
+        titulos.append("Projeção até 31/12")
     complementos = []
     for k in ("rec", "des"):
         grupo, categoria = an.por_grupo(p, k, gerencial.classificar)
@@ -1703,6 +1718,7 @@ def main():
                 if compativel and not isolado:
                     f.consultar.clear(ibge, ano, bim, "", "B")
             ss.pop("rgf_lote", None)
+            ss.pop(f"msc_{ibge}_{ano}_{fim}", None)
             base = {"ibge": ibge, "ano": ano, "fim": fim, "mun_nome": nome}
             coleta.iniciar(MUNICIPIOS[nome]["slug"], base, ss.get("pack", {}))
             novo = carregar(

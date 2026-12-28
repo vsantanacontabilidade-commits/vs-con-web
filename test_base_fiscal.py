@@ -143,7 +143,11 @@ class BaseFiscal(unittest.TestCase):
 
         with patch("historico.buscar", side_effect=fake), patch(
             "fiscal.consultar_oficial", return_value=pd.DataFrame()
-        ), patch("dados_abertos.consultar_rcl", side_effect=TimeoutError):
+        ), patch("dados_abertos.consultar_rcl", side_effect=TimeoutError), patch(
+            "repasses.carregar", return_value=({}, [])
+        ), patch(
+            "tcesp.mensal", return_value=(None, "")
+        ):
             status = atualizacao.atualizar(IBGE, datetime(2026, 1, 2))
         self.assertIn("24/24", status)
         self.assertIn("pendente", status)
