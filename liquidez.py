@@ -56,6 +56,49 @@ def calcular(mes, dados, escopo="Prefeitura"):
                 rep=rep, inc=inc, integral=finais[0], ritmo=finais[1], avisos=avisos)
 
 
+def entrada_orgao(p,perfil):
+    import streamlit as st
+    filtro=p.get("filtro_fonte")
+    chave=str(("saldo_entidade",p["ibge"],p["ano"],p["fim"],p.get("orgao"),filtro))
+    dados={}
+    colunas=st.columns(2)
+    for i,(k,label) in enumerate(CAMPOS.items()):
+        if k in ("rep","inc") and perfil!="Prefeitura":
+            dados[k]=0
+            continue
+        if k in ("rec","rep","inc") and p["fim"]==12:
+            continue
+        if k=="rec":
+            label="Duodécimos líquidos a receber" if perfil=="Câmara" else "Ingressos líquidos previstos até dezembro"
+        dados[k]=colunas[i%2].number_input(label,value=None,format="%.2f",key=chave+k)
+    st.caption("Informe somente os saldos do órgão e da fonte selecionados. Use zero quando confirmado.")
+    return [(perfil,"",dados)]
+
+
+def completar_orgao(p,d,fonte,linhas):
+    from gerencial import recortar
+    v,_,completos,_=recortar(p)
+    if not fonte:
+        if d.get("dot") is None:
+            d["dot"]=v.get("Dotação atualizada")
+        for k,n in (("emp","Empenhada"),("liq","Liquidada"),("pago","Paga")):
+            if d.get(k) is None and n in completos:
+                d[k]=v.get(n)
+    if not fonte and "Receita arrecadada" in completos and d.get("rec") is None:
+        for r in linhas((p.get("orgao") or "Todos os órgãos")+" • "):
+            if len(r)==5 and r[0]=="Receita arrecadada":
+                d["rec"]=saldo(valor(r[4]),valor(r[3]))
+    return completos
+
+def completar_rp(p,d,fonte,linhas):
+    rp=linhas(f"Restos a pagar por fonte • {p['ano']}")
+    if all(d.get(k) is None for k in ("proc","nproc","rp")):
+        codigos=("01","91") if fonte else ("Total informado",)
+        saldos=[valor(r[-1]) for r in rp if r[0] in codigos]
+        if len(saldos)==len(codigos) and None not in saldos:
+            d["rp"]=sum(saldos)
+
+
 def montar(p,paginas,entradas):
     qs=[q for pg in paginas for q in pg]
     def linhas(prefixo):
@@ -66,11 +109,17 @@ def montar(p,paginas,entradas):
         def preencher(k,v):
             if d.get(k) is None:
                 d[k]=valor(v)
+        if p.get("inicio",1)!=1:
+            saida.append(calcular(p["fim"],d,escopo))
+            continue
+        if p.get("orgao") or p.get("filtro_fonte"):
+            completos=completar_orgao(p,d,fonte,linhas)
+            completar_rp(p,d,fonte,linhas)
         if escopo=="Prefeitura":
             rs=linhas(f"Despesas por fonte • {p['ano']} • Prefeitura")
             if not rs and p.get("orgao") and not p.get("filtro_fonte"):
                 import tcesp
-                if tcesp.categoria(p["orgao"])=="Prefeitura":
+                if tcesp.categoria(p["orgao"])=="Prefeitura" and {"Empenhada","Liquidada","Paga"}.issubset(completos):
                     rs=linhas(f"Despesas por fonte • {p['ano']}")
             selecionadas=[r for r in rs if (str(r[0]).strip() in ("01","91") if fonte else r[0].startswith("Total"))]
             if (fonte and sorted(r[0] for r in selecionadas)==["01","91"]) or (not fonte and len(selecionadas)==1):
@@ -78,11 +127,11 @@ def montar(p,paginas,entradas):
                     valores=[valor(x) for x in coluna]
                     if d.get(k) is None and None not in valores:
                         d[k]=sum(valores)
-            if not fonte and "rp" not in d:
+            if not fonte and "rp" not in d and not p.get("orgao") and not p.get("filtro_fonte"):
                 for r in linhas("Restos a pagar do Executivo"):
                     if r[0] in ("Processados","Não processados"):
                         preencher("proc" if r[0]=="Processados" else "nproc",r[-1])
-        elif not fonte:
+        elif not fonte and escopo=="Consolidado" and not p.get("filtro_fonte"):
             for r in linhas("Despesas por natureza • "+str(p["ano"])):
                 if r[0].startswith("Total") and len(r)==6:
                     for k,x in zip(("dot","emp","liq","pago"),r[2:]):
@@ -102,15 +151,20 @@ def montar(p,paginas,entradas):
         if anterior:
             resultado["avisos"].insert(0,"Complemento do PDF anterior da Prefeitura. Confira os saldos.")
         saida.append(resultado)
+    if len(saida)==1:
+        perfil=entradas[0][0]
+        rotulo="Fonte "+str(p["filtro_fonte"][1]) if p.get("filtro_fonte") else "Todas as fontes"
+        return resumir(saida[0],None,perfil,p["fim"],rotulo)
     return resumir(*saida,entradas[0][0],p["fim"])
 
 
-def resumir(geral, tesouro, escopo, mes):
+def resumir(geral, tesouro, escopo, mes, rotulo=None):
     """Dois recortes não aditivos. O Tesouro agrupa 01 e 91."""
-    campos=["Composição","Todas as fontes","Tesouro • 01 + 91"]
+    unico=tesouro is None
+    campos=["Composição",rotulo] if unico else ["Composição","Todas as fontes","Tesouro • 01 + 91"]
 
     def linha(nome, chave):
-        return [nome,fmt(geral[chave]),fmt(tesouro[chave])]
+        return [nome,fmt(geral[chave])] + ([] if unico else [fmt(tesouro[chave])])
 
     des=[linha("Dotação atualizada","dot"),
          linha("Empenhado até o período","emp")]
@@ -123,16 +177,20 @@ def resumir(geral, tesouro, escopo, mes):
     comum=[linha("(+) Liquidez do período","atual"),
            linha("(+) Receitas dos meses restantes","rec"),
            linha("(-) Repasses a realizar à Câmara","rep")]
-    notas=list(dict.fromkeys(geral["avisos"]+tesouro["avisos"]))
-    if geral["ajuste"] and geral["ajuste"]==tesouro["ajuste"]:
+    if unico:
+        if escopo!="Prefeitura":
+            comum.pop()
+        comum[1][0]="(+) Duodécimos líquidos a receber" if escopo=="Câmara" else "(+) Ingressos previstos até dezembro"
+    notas=list(dict.fromkeys(geral["avisos"]+([] if unico else tesouro["avisos"])))
+    if not unico and geral["ajuste"] and geral["ajuste"]==tesouro["ajuste"]:
         notas.append("Confirmar a parcela do ajuste extraorçamentário atribuída ao Tesouro.")
     base="A apuração abrange a Prefeitura." if escopo=="Prefeitura" else "Apuração consolidada."
-    quadros=[("Base da projeção da despesa",campos,des,base+" O Tesouro já integra o total."),
+    quadros=[("Base da projeção da despesa",campos,des,("Saldos do recorte selecionado." if unico else base+" O Tesouro já integra o total.")),
              ("Liquidez do período",campos,atual," ".join(notas))]
     if mes==12:
         return quadros
     integral="Dotação atualizada menos empenhos acumulados."
-    if escopo=="Prefeitura":
+    if escopo=="Prefeitura" and not unico:
         if geral["inc"] or tesouro["inc"]:
             integral+=" Repasses excluídos do saldo para dedução única (geral / Tesouro) — "+fmt(geral["inc"])+" / "+fmt(tesouro["inc"])+"."
         elif geral["inc"]==tesouro["inc"]==0:
