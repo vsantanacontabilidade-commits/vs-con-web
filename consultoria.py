@@ -163,7 +163,7 @@ def avaliar(paginas, comparativo, periodo):
         for titulo, cols, linhas, nota in pagina:
             if titulo.startswith(("Limites e aplicações", "Pessoal do Legislativo")):
                 for nome, base, uso, ref, indice, status in linhas:
-                    if indice == "—":
+                    if indice == "—" or status=="Análise prejudicada":
                         lacunas.append(nome)
                     elif status.startswith("Divergência"):
                         alerta(
@@ -423,7 +423,8 @@ def incluir(p, paginas, titulos, d=None):
         periodo += " • " + p["orgao"]
     if p.get("filtro_fonte"):
         periodo += " • " + " ".join(p["filtro_fonte"])
-    import verificacao
+    import verificacao, tce_aplicacoes
+    tce_aplicacoes.aplicar(p,paginas)
     conferidos = verificacao.preparar(p,paginas)
     alertas, parecer = avaliar(paginas, comp, periodo)
     import parecer_vs
@@ -432,5 +433,12 @@ def incluir(p, paginas, titulos, d=None):
     roteiro_vs.aplicar(p,paginas,titulos,d)
     texto = parecer_vs.minuta(p, paginas, alertas, parecer, tc)
     verificacao.finalizar(paginas,conferidos,texto)
+    import resumo_vs
+    if p["inicio"]==1 and not p.get("orgao") and not p.get("filtro_fonte"):
+        blocos=dict(zip(titulos,paginas))
+        blocos["Minuta"]=[texto]
+        resumo=resumo_vs.organizar(blocos,p["ano"],p["fim"],"Minuta")
+        if resumo is not blocos:
+            texto=resumo["Minuta"][0]
     paginas.append([texto, alertas, tc, comp])
     titulos.append("Parecer técnico • minuta")

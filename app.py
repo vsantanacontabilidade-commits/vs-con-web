@@ -1740,6 +1740,8 @@ def main():
             ss.pop("rgf_lote", None)
             ss.pop(f"orc_msc_{ibge}_{ano}_{fim}", None)
             ss.pop(f"msc_{ibge}_{ano}_{fim}", None)
+            import tce_aplicacoes
+            tce_aplicacoes.consultar.clear(nome,MUNICIPIOS[nome]["slug"],ano,fim)
             base = {"ibge": ibge, "ano": ano, "fim": fim, "mun_nome": nome}
             coleta.iniciar(MUNICIPIOS[nome]["slug"], base, ss.get("pack", {}))
             novo = carregar(

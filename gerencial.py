@@ -1200,6 +1200,14 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                 exportar["Metodologia"] = [metodologia]
                 if final:
                     exportar[SECAO_PARECER] = final
+    from resumo_vs import distinguir, CREDITOS
+    for secao, quadros in list(exportar.items()):
+        quadros = exportar[secao] = list(quadros)
+        for j, quadro in enumerate(quadros):
+            if quadro[0]=="Resultados da Execução" and any("despesa empenhada" in r[0] for r in quadro[2]):
+                quadros[j]=distinguir(quadro)
+            if quadro[0].startswith("Movimentos mensais • receitas") and not any(CREDITOS in q[3] for q in quadros):
+                quadros[j]=(*quadro[:3],quadro[3]+" "+CREDITOS)
     dados = pdf(
         nome, ano, b, list(exportar.values()), recorte=recorte, secoes=list(exportar)
     )
@@ -1284,6 +1292,8 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         type="primary",
         disabled="busca_portal" in ss,
     ):
+        import tce_aplicacoes
+        tce_aplicacoes.consultar.clear(nome,slug,ano,2*b)
         ss.pop(f"orc_msc_{ibge}_{ano}_{2*b}", None)
         ss.pop(f"msc_{ibge}_{ano}_{2*b}", None)
         ss.pop(f"comparativo_{ibge}_{ano}_12", None)

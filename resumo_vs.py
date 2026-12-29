@@ -63,6 +63,51 @@ def meses_receita(q):
     return (titulo,["Mês","No mês","Acumulado","Mês ","No mês ","Acumulado "],pares,"")
 
 
+CREDITOS = (
+    "Créditos suplementares e especiais • A projeção, por si só, não autoriza a abertura. Apure o excesso acumulado por fonte, considere a tendência "
+    "do exercício e deduza os créditos extraordinários abertos. Exigem-se recursos disponíveis e não comprometidos, justificativa e autorização legal (Lei 4.320/64, arts. 42 e 43)."
+)
+LRF = (
+    "Avaliar ao fim de cada bimestre se a receita comporta as metas de resultado primário e nominal. Se não comportar, "
+    "promover a limitação de empenho e movimentação financeira por ato próprio nos 30 dias seguintes, conforme a LDO e as exceções do art. 9º da LRF."
+)
+
+
+def divergencia_pagamentos(despesas, ano):
+    totais=[]
+    for titulo,cols,rows,_ in despesas:
+        if not rows or "Prefeitura" in titulo or len(cols)<4:
+            continue
+        if titulo.startswith("Movimentos mensais") and rows[-1][0].startswith("Total"):
+            nome,linha="Movimentos mensais de despesas",rows[-1]
+        elif titulo.startswith("Despesas por natureza") and rows[-1][0].startswith("Total"):
+            nome,linha="Despesas por natureza",rows[-1]
+        elif titulo.startswith("Despesas por exercício"):
+            nome="Despesas por exercício"
+            linha=next((r for r in rows if r[0]==str(ano)),None)
+        else:
+            continue
+        if linha and valor(linha[-1]) is not None:
+            totais.append((nome,valor(linha[-1])))
+    grupos={}
+    for nome,v in totais:
+        grupos.setdefault(v,[]).append(nome)
+    if len(grupos)<2:
+        return ""
+    lista=[" e ".join(nomes)+" • R$ "+fmt(v) for v,nomes in grupos.items()]
+    return "Diferença de R$ "+fmt(max(grupos)-min(grupos))+" nos pagamentos.\n"+". ".join(lista)+"."
+
+
+def distinguir(quadro):
+    t,c,rows,n=quadro
+    if t!="Resultados da Execução":
+        return quadro
+    nomes={"Receita arrecadada - despesa empenhada":"Orçamentário • receita − empenhos",
+           "Receita arrecadada - despesa liquidada":"Gerencial • receita − liquidações"}
+    return (t,c,[[nomes.get(r[0],r[0]),*r[1:]] for r in rows],
+            "O resultado orçamentário considera a receita arrecadada e a despesa empenhada (Lei 4.320/64, art. 35). A comparação com a despesa liquidada é gerencial.")
+
+
 def organizar(blocos,ano,mes,chave):
     qs=[q for pg in blocos.values() for q in pg]
     def get(prefixo):
@@ -103,8 +148,10 @@ def organizar(blocos,ano,mes,chave):
         diferenca=saldo(valor(r[1]),prev)
         colunas=["Indicador","Arrecadado","A arrecadar","Até 31/12","Desvio da previsão"]
         desvio=leitura(diferenca)+(" "+fmt(abs(diferenca)) if diferenca is not None else "")
-        base=proj[3].split(". ")[0].rstrip(".")+"."
+        base=proj[3].split(". ")[0].rstrip(".")+".\n"+CREDITOS
         rec.insert(1,("Receita até 31/12",colunas,[[r[0],r[2],r[3],r[1],desvio]],base))
+    else:
+        rec[0]=(*rec[0][:3],CREDITOS)
     saida["Receitas"]=rec
     t,c,rows,n=des[2]
     if rows and len(c)==6 and rows[-1][0].startswith("Total"):
@@ -142,8 +189,8 @@ def organizar(blocos,ano,mes,chave):
     ind=[]
     res=[r for r in resultado[2] if "empenhada" in r[0] or "liquidada" in r[0]]
     if res:
-        ind.append(("Resultados da Execução",resultado[1],res,""))
-        trechos=[f"{r[3]} de R$ {fmt(abs(valor(r[2])))} pela despesa {r[0].split()[-1]}" for r in res if valor(r[2]) is not None]
+        ind.append(distinguir(("Resultados da Execução",resultado[1],res,"")))
+        trechos=[("Orçamentário" if "empenhada" in r[0] else "Gerencial por liquidação")+f" • {r[3].lower()} de R$ {fmt(abs(valor(r[2])))}" for r in res if valor(r[2]) is not None]
         if trechos:
             add("Execução e cenários",". ".join(trechos)+".")
     previstos=[]
@@ -170,20 +217,26 @@ def organizar(blocos,ano,mes,chave):
     rcl=next((r[2] for r in resultado[2] if "corrente líquida" in r[0].lower()),"—")
     if fiscal[2]:
         ind.append((*fiscal[:3],"Receita corrente líquida dos últimos 12 meses • "+("R$ "+rcl if rcl!="—" else "indisponível")+". Metas anuais da LDO."))
+        comparacoes=[]
         for r in fiscal[2]:
             if valor(r[3]) is not None:
-                add("Metas e limites",f"{r[0]} • R$ {fmt(abs(valor(r[3])))} "+("abaixo da meta anual." if valor(r[3])<0 else "acima da meta anual." if valor(r[3])>0 else "de diferença para a meta anual."))
+                comparacoes.append(f"{r[0].split(' •')[0]} R$ {fmt(abs(valor(r[3])))} "+("abaixo" if valor(r[3])<0 else "acima" if valor(r[3])>0 else "de diferença"))
+        if comparacoes:
+            add("Metas e limites","Comparação parcial com a meta anual • "+", ".join(comparacoes)+".")
     elif rcl!="—":
         ind.append(("Receita corrente líquida",["Período","Valor"],[["Últimos 12 meses",rcl]],""))
     lim=get("Limites e aplicações")
     if lim[2]:
         ind.append(lim)
     pend=[]
+    prejudicada=[]
     pessoal=[]
     for r in lim[2]:
-        if not r[0].startswith(("Ensino","Fundeb","Saúde","Pessoal","Dívida")):
+        if not r[0].startswith(("Ensino","Fundeb","Saúde","Pessoal","Dívida","ETI")):
             continue
-        if valor(r[4]) is None or "Diverg" in r[5]:
+        if r[5]=="Análise prejudicada":
+            prejudicada.append(r[0].split(" •")[0])
+        elif valor(r[4]) is None or "Diverg" in r[5]:
             pend.append(r[0])
         elif r[0].startswith("Pessoal") and r[5]=="Dentro do limite":
             pessoal.append(r[0].split("•")[-1].strip()+" "+r[4])
@@ -195,20 +248,33 @@ def organizar(blocos,ano,mes,chave):
         saida["Resultados e limites"]=ind
     parecer=blocos.get(chave)
     if parecer:
-        linhas.extend(r for r in parecer[0][2] if r[0]=="Conferência local")
+        linhas.extend(r for r in parecer[0][2] if r[0]=="Conferência local" or "validada no cliente" in r[1].lower())
         if pend:
             add("A conferir","Confirmar os valores de "+", ".join(pend).replace(" • ", " – ")+".")
-        primario=any(len(r)>3 and valor(r[3]) is not None and valor(r[3])<0 and "Primário" in r[0] for r in fiscal[2])
-        deficit=any(r[3]=="Déficit" for r in res) or any(v is not None and v<0 for v in previstos)
-        if primario and deficit:
-            add("Recomendações","Rever os empenhos a liquidar, adequar novos gastos à arrecadação e comparar a projeção do primário com a meta da LDO.")
-        elif primario:
-            add("Recomendações","Comparar a projeção do resultado primário com a meta da LDO.")
-        elif deficit:
-            add("Recomendações","Revisar os empenhos a liquidar e ajustar novos compromissos à receita esperada até dezembro.")
+        if prejudicada:
+            add("Recomendações","Conferir as bases e despesas elegíveis nos demonstrativos do AUDESP antes de concluir sobre as aplicações.")
+            add("A conferir","Análise prejudicada por falta de confirmação no TCE-SP • "+", ".join(dict.fromkeys(prejudicada))+".")
+        divergencia=divergencia_pagamentos(des,ano)
+        if divergencia:
+            add("A conferir",divergencia)
+            add("Recomendações","Conciliar pagamentos e estornos por mês, órgão e fonte antes de validar o total.")
+        if any(r[3]=="Déficit" for r in res) or any(v is not None and v<0 for v in previstos):
+            add("Recomendações","Rever os empenhos a liquidar e ajustar novos compromissos à receita esperada até dezembro.")
+        add("Recomendações",LRF)
         for r in lim[2]:
             if any(s in r[5] for s in ("Abaixo do mínimo","Acima do máximo","Prudencial","Alerta")):
                 add("Recomendações",r[0]+" • revisar a base e definir medidas de ajuste.")
+        grupos={"Como está a administração?":[], "Onde estão os riscos?":[], "O que precisa ser feito?":[]}
+        for tema,frase in linhas:
+            if tema=="Assunto":
+                continue
+            destino=0
+            if tema=="Recomendações":
+                destino=2
+            elif tema=="A conferir" or "projetado de" in frase or "Repasses à Câmara" in frase or "meta anual" in frase:
+                destino=1
+            grupos[list(grupos)[destino]].extend(frase.splitlines())
+        linhas=[[k,v] for k,frases in grupos.items() for v in frases]
         linhas.extend(r for r in parecer[0][2] if r[0] in ("Emissão","Responsável"))
         saida[chave]=[(parecer[0][0],["Tema","Análise"],linhas,"")]
     return saida
