@@ -616,6 +616,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         doc.setFillColor(HexColor(cor))
         (doc.drawRightString if direita else doc.drawString)(x, y, s)
 
+    compacto = "Resultados e limites" in (secoes or [])
     folhas = []
     for idx, pag in enumerate(paginas):
         secao = (
@@ -651,7 +652,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 bloco = rows[n : n + tamanho]
                 custo = (
                     34
-                    + (13 if secao in ("Receitas","Despesas") else 15) * (1 + len(bloco))
+                    + (11.4 if compacto and secao in ("Receitas","Despesas","Despesas por fonte e restos a pagar") else 13 if secao in ("Receitas","Despesas") else 15) * (1 + len(bloco))
                     + 12 * len(simpleSplit(nota, "Helvetica", 10, w - 64))
                 )
                 if atual and custo > livre:
@@ -1105,6 +1106,9 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         "Mostrar metodologia e incluir no PDF", value=False, key="metodo_relatorio"
     )
     escolha, acoes = saida.columns([1, 1], vertical_alignment="bottom")
+    consolidado = not recorte or (
+        recorte.get("inicio") == 1 and not recorte.get("orgao") and not recorte.get("filtro_fonte")
+    )
     selecao = escolha.selectbox(
         "PDF e impressão",
         (
@@ -1132,7 +1136,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                 ],
                 *quadros_avulsos,
             ]
-            if not recorte
+            if consolidado
             else ["Relatório completo", "Relatório resumido", *opcoes, *quadros_avulsos]
         ),
         key="saida_" + str((ibge, ano, b, titulos)),
@@ -1174,6 +1178,19 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                 )
         exportar = {**exportar, "Metodologia": [metodologia]}
     incluir_parecer(exportar, selecao, preventivo)
+    if selecao == "Relatório resumido" and consolidado:
+        from resumo_vs import organizar
+        fonte = dict(opcoes)
+        if SECAO_PARECER in exportar:
+            fonte[SECAO_PARECER] = exportar[SECAO_PARECER]
+        reduzido = organizar(fonte, ano, (recorte or {}).get("fim", 2*b), SECAO_PARECER)
+        if reduzido is not fonte:
+            exportar = reduzido
+            if metodo:
+                final = exportar.pop(SECAO_PARECER, None)
+                exportar["Metodologia"] = [metodologia]
+                if final:
+                    exportar[SECAO_PARECER] = final
     dados = pdf(
         nome, ano, b, list(exportar.values()), recorte=recorte, secoes=list(exportar)
     )
@@ -1185,7 +1202,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
     with acoes:
         if SECAO_PARECER in exportar:
             import parecer_vs
-            st.download_button("Baixar parecer em Word", parecer_vs.word(nome,preventivo),
+            st.download_button("Baixar parecer em Word", parecer_vs.word(nome,exportar[SECAO_PARECER]),
                                f"Parecer_{ibge}_{ano}_{(recorte or {}).get('fim',2*b):02d}.docx",
                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                                on_click="ignore")
