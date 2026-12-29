@@ -50,7 +50,16 @@ def calcular(mes, dados, escopo="Prefeitura"):
         avisos.append("A média excede a dotação disponível.")
     finais=[saldo(atual,-rec if rec is not None else None,x,rep) for x in (novos,media)]
     if None in finais:
-        avisos.append("Traço indica apuração prejudicada. Complete ou confira os saldos.")
+        necessarios=["disp","rp","liq","pago","emp","ajuste"]
+        if mes<12:
+            necessarios.extend(["rec","dot","rep","inc"])
+        valores=dict(disp=disp,rp=rp,liq=l,pago=p,emp=e,ajuste=aj,rec=rec,dot=dot,rep=rep,inc=inc)
+        nomes=dict(CAMPOS,rp="saldo de restos a pagar")
+        if escopo=="Câmara":
+            nomes["rec"]="duodécimos líquidos a receber"
+        faltam=[nomes[k].lower() for k in necessarios if valores[k] is None]
+        if faltam:
+            avisos.append("Faltam dados de "+", ".join(faltam)+".")
     return dict(dot=dot, emp=e, novos=novos, media=media, disp=disp, rp=rp,
                 pagar=pagar, liquidar=liquidar, ajuste=aj, atual=atual, rec=rec,
                 rep=rep, inc=inc, integral=finais[0], ritmo=finais[1], avisos=avisos)
@@ -99,6 +108,36 @@ def completar_rp(p,d,fonte,linhas):
             d["rp"]=sum(saldos)
 
 
+def tesouro(p,d):
+    """Exige códigos locais e a mesma abrangência dos dois exercícios."""
+    import tcesp
+    import fontes_recurso as fr
+    from gerencial import recortar
+    if p.get("filtro_fonte"):
+        return
+    if any(d.get(k) is None for k in ("dot","emp","liq","pago")):
+        por_fonte=[]
+        for codigo in ("01","91"):
+            v,_,cobertura,_=recortar(dict(p,filtro_fonte=("Fonte de recurso",codigo)))
+            por_fonte.append((v,cobertura))
+        for k,n in (("dot","Dotação atualizada"),("emp","Empenhada"),("liq","Liquidada"),("pago","Paga")):
+            if d.get(k) is None and all(v.get(n) is not None and (k=="dot" or n in ok) for v,ok in por_fonte):
+                d[k]=sum(cent(v[n]) for v,_ in por_fonte)
+    if d.get("rec") is not None or p["fim"]==12 or p.get("taxa_cenario") is None:
+        return
+    prev=dict(p,ano=p["ano"]-1,inicio=p["fim"]+1,fim=12,tcesp=p.get("anterior") or {})
+    df=tcesp.movimentos(prev,"receitas")
+    if df.empty:
+        return
+    cod=fr.codigos(df,fr.CAMPOS["Fonte de recurso"])
+    if not cod.str.fullmatch(r"[0-9]{2}").all():
+        return
+    grupo=df.loc[cod.isin(["01","91"])]
+    if grupo.competencia.nunique()==12-p["fim"] and grupo.centavos.notna().all():
+        base=D(int(grupo.centavos.sum()))/100
+        d["rec"]=cent(base*(1+D(str(p["taxa_cenario"]))/100))
+
+
 def montar(p,paginas,entradas):
     qs=[q for pg in paginas for q in pg]
     def linhas(prefixo):
@@ -139,6 +178,14 @@ def montar(p,paginas,entradas):
             for r in linhas("Projeções para"):
                 if r[0]=="Projeção da receita":
                     preencher("rec",r[3])
+        if escopo=="Consolidado" and not p.get("filtro_fonte"):
+            completar_rp(p,d,fonte,linhas)
+        if fonte and (escopo=="Consolidado" or p.get("orgao")):
+            tesouro(p,d)
+        if not fonte and escopo=="Consolidado" and not p.get("filtro_fonte"):
+            for r in linhas("Orçamento e arrecadação • comparação anual"):
+                if r[0].startswith("Projeção de "):
+                    preencher("rec",r[1])
         # Dados da consulta e valores explícitos precedem o histórico.
         anterior=d.get("_anterior")
         if anterior:
@@ -148,6 +195,9 @@ def montar(p,paginas,entradas):
                 if d.get(k) is None:
                     d[k]=v
         resultado=calcular(p["fim"],d,escopo)
+        if len(entradas)>1:
+            prefixo="Tesouro 01 + 91" if fonte else "Todas as fontes"
+            resultado["avisos"]=[prefixo+" — "+a if a.startswith("Faltam") else a for a in resultado["avisos"]]
         if anterior:
             resultado["avisos"].insert(0,"Complemento do PDF anterior da Prefeitura. Confira os saldos.")
         saida.append(resultado)
@@ -177,8 +227,10 @@ def resumir(geral, tesouro, escopo, mes, rotulo=None):
     comum=[linha("(+) Liquidez do período","atual"),
            linha("(+) Receitas dos meses restantes","rec"),
            linha("(-) Repasses a realizar à Câmara","rep")]
+    if escopo=="Consolidado":
+        comum.pop()
     if unico:
-        if escopo!="Prefeitura":
+        if escopo not in ("Prefeitura","Consolidado"):
             comum.pop()
         comum[1][0]="(+) Duodécimos líquidos a receber" if escopo=="Câmara" else "(+) Ingressos previstos até dezembro"
     notas=list(dict.fromkeys(geral["avisos"]+([] if unico else tesouro["avisos"])))
