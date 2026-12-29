@@ -63,6 +63,7 @@ class Busca:
             self.cancelar,
             self.receber,
             self.tentativas == 1,
+            comparar_ano=True,
         )
 
     def aguardar(self):
@@ -174,6 +175,8 @@ def iniciar(slug, p, antigo):
     if db.CIDADES.get(p["ibge"]) == (p["mun_nome"], slug):
         try:
             db.agendar(p["ibge"])
+            armazenados["anterior"].update(db.carregar_lote(
+                p["ibge"],p["ano"]-1,1,p["fim"],db.TIPOS))
             for ano, chave, df in db.janela(p["ibge"], p["ano"], p["fim"]):
                 armazenados["tcesp" if ano == p["ano"] else "anterior"][chave] = df
         except Exception:
@@ -182,7 +185,7 @@ def iniciar(slug, p, antigo):
             )
     completos = (
         sum(len(antigo.get(n, {}).get("partes", {})) for n in ("tcesp", "anterior"))
-        == 24
+        == 2 * (12 + p["fim"])
     )
     for nome, fim in (("tcesp", p["fim"]), ("anterior", 12)):
         b = copia(antigo.get(nome, {}))
@@ -212,13 +215,13 @@ def iniciar(slug, p, antigo):
                 )
             else:
                 reserva.setdefault(nome, {}).setdefault(chave, df)
-        for m in range(1 if nome == "tcesp" else p["fim"] + 1, fim + 1):
+        for m in range(1, fim + 1):
             for tipo in tcesp.TIPOS:
                 if (m, tipo) not in b["partes"]:
                     b["status"][m, tipo] = "Aguardando consulta"
         p[nome] = tcesp.montar(b["partes"], b["status"], fim)
     p["falhas_csv"] = []
-    if sum(len(p[n]["partes"]) for n in ("tcesp", "anterior")) < 24:
+    if sum(len(p[n]["partes"]) for n in ("tcesp", "anterior")) < 2 * (12 + p["fim"]):
         st.session_state["busca_portal"] = Busca(slug, p, reserva)
 
 
@@ -242,6 +245,7 @@ def acompanhar():
     if atualizar:
         st.rerun()
     recebidos = sum(len(p[n]["partes"]) for n in ("tcesp", "anterior"))
+    esperados = 2 * (12 + p["fim"])
     segundos = int(tarefa.aguardar() + 0.99)
     situacao = (
         f"Retomada automática em {segundos} s"
@@ -249,8 +253,8 @@ def acompanhar():
         else "Buscando os meses restantes"
     )
     st.progress(
-        min(1.0, recebidos / 24),
-        text=f"TCE-SP • {recebidos} de 24 retornos mensais • {situacao}",
+        min(1.0, recebidos / esperados),
+        text=f"TCE-SP • {recebidos} de {esperados} retornos mensais • {situacao}",
     )
 
 
