@@ -60,11 +60,11 @@ def exibir(data, nome, acao, formato="A4", *, imprimir_agora=False):
         st.image(
             imagem,
             width="stretch",
-            caption=f"Página {pagina} de {quantidade} • {formato} paisagem",
+
         )
     baixar, imprimir_col = st.columns(2)
     baixar.download_button(
-        "Gerar e baixar PDF" if acao == "Consulta" else "Baixar PDF",
+        "Baixar PDF",
         data,
         file_name=nome,
         mime="application/pdf",

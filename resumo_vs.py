@@ -224,13 +224,15 @@ def organizar(blocos,ano,mes,chave):
                     continue
                 v=valor(row[col_idx])
                 if v is None:
-                    partes=["sem apuração completa"]
+                    partes=["não pôde ser apurada"]
                     break
                 met=row[0].split(" • ")[-1]+" " if " • " in row[0] else ""
-                partes.append(met+("com insuficiência de " if v<0 else "com saldo de ")+"R$ "+fmt(abs(v)))
+                partes.append(met+("indica insuficiência de " if v<0 else "apresenta saldo de ")+"R$ "+fmt(abs(v)))
             if partes:
                 destino=conferir if v is None else riscos if any("insuficiência" in x for x in partes) else conclusao
-                destino.append(titulo+" • "+col+" — "+" e ".join(partes)+".")
+                abrangencia="No Tesouro (01 e 91)" if "Tesouro" in col else "No conjunto das fontes"
+                assunto=titulo.replace(" - média dos empenhos", " pela média dos empenhos").replace(" - saldo integral da dotação", " pelo saldo integral da dotação")
+                destino.append(abrangencia+", a "+assunto[:1].lower()+assunto[1:]+" "+ " e ".join(partes)+".")
     if blocos.get("Resultado financeiro"):
         acoes.append("Conciliar o caixa e os compromissos por fonte. Reservar os repasses externos ao saldo de dotação antes de autorizar novos empenhos.")
     diferencas=[]

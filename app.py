@@ -453,14 +453,14 @@ st.markdown(
     <style>
       #MainMenu, footer, [data-testid="stToolbarActions"] { visibility: hidden; height: 0; }
       .stApp { background: #F1F5F9; }
-      [data-testid="stSidebar"] { background: linear-gradient(180deg, #0B1F3A 0%, #102A4C 100%) !important; }
+      [data-testid="stSidebar"] { background: #112D49 !important; }
       [data-testid="stSidebar"] * { color: #E2E8F0 !important; }
       [data-testid="stSidebar"] [data-testid="stImage"] { background: #FFF; padding: 10px; border-radius: 12px; }
       div.stButton > button[kind="primary"], div.stFormSubmitButton > button[kind="primary"] {
-        background: linear-gradient(135deg, #1B365D 0%, #264D82 100%) !important; color: #FFF !important; border: none !important;
+        background: #144569 !important; color: #FFF !important; border: none !important;
       }
       .vs-cabecalho {
-        background: linear-gradient(125deg, #0B1F3A 0%, #1B365D 60%, #264D82 100%);
+        background: #112D49;
         color: #FFF; padding: 20px 26px; border-radius: 14px; margin-bottom: 18px;
         display: flex; justify-content: space-between; align-items: center; gap:18px; flex-wrap:wrap;
       }
@@ -476,19 +476,19 @@ st.markdown(
       .stMain [data-testid="stWidgetLabel"] p {font-size:15px;font-weight:600}
       .stMain [data-testid="stCaptionContainer"] p, .stMain [data-testid="stCaptionContainer"] {font-size:15px;color:#415b71!important}
       .st-key-filtros,.st-key-saida,.st-key-quadros [data-testid="stExpander"] {
-        background:white;border-radius:14px;box-shadow:0 2px 6px #102d4807}
+        background:white;border-radius:6px;box-shadow:none}
       .stMain [data-baseweb="select"] > div,.stMain [data-baseweb="input"] {
         background:#f8fafc;border-color:#bdcdd9}
       .stMain [data-baseweb="select"]:focus-within > div {outline:2px solid #097569}
       .st-key-quadros summary p {font-size:17px;font-weight:650;color:#134569}
       .st-key-quadros table {font-variant-numeric:tabular-nums}
-      .st-key-quadros table :is(td,th) {font-size:15px;padding:10px 12px}
+      .st-key-quadros table :is(td,th) {font-size:16px;padding:10px 12px}
       .st-key-quadros th {background:#e6f0f5;color:#163d5a}
       .st-key-quadros tr:nth-child(even) td {background:#f6f9fb}
       .st-key-quadros [data-testid="stTable"] {overflow-x:auto}
       @media(max-width:700px){.stMain .block-container{padding:3rem 1rem 2rem}
         .stMain h1{font-size:1.55rem}.st-key-quadros table :is(td,th){padding:8px}}
-      [data-testid="stMetric"] {background:white; border:1px solid #d2dee8; padding:16px; border-radius:12px; border-top:4px solid #097569;}
+      [data-testid="stMetric"] {background:white; border:1px solid #d2dee8; padding:16px; border-radius:6px;}
       [data-testid="stMetricValue"] {font-size:clamp(17px,1.65vw,28px);font-weight:700;color:#123353}
       [data-testid="stSidebar"] button {background:#1B4266;border:1px solid #6083a4;}
       .block-container {padding-top: 2rem; max-width:1360px;}
@@ -1453,7 +1453,7 @@ def main():
         )
         st.text(user["nome"])
         if admin:
-            st.caption(f"Consultoria • {len(MUNICIPIOS)} municípios do TCE-SP")
+            st.caption(f"{len(MUNICIPIOS)} municípios disponíveis")
         area = st.radio(
             "Navegação",
             [
@@ -1466,7 +1466,7 @@ def main():
         if st.button("Encerrar sessão", width="stretch"):
             coleta.interromper()
             auth.sair()
-        st.markdown(f"[Manual da STN ↗]({f.MDF})")
+        st.markdown(f"[Manual da STN]({f.MDF})")
     if area == "Administração" and admin:
         st.subheader(area)
         if historico_ok:
@@ -1701,7 +1701,7 @@ def main():
         ss.ano_corte, ss.de_mes, ss.ate_mes = ano, inicio, fim
         bim = (fim + 1) // 2
         st.caption(
-            f"Acumulado de {tcesp.MESES[inicio - 1]} a {tcesp.MESES[fim - 1]} de {ano}. A coluna No mês mostra {tcesp.MESES[fim - 1]}. Para o acumulado do ano, mantenha o mês inicial em 1."
+            f"Período de {tcesp.MESES[inicio - 1]} a {tcesp.MESES[fim - 1]} de {ano}."
         )
         if grupo == "Câmara" and curto:
             st.caption("A execução usa os registros da Câmara e os saldos do Legislativo na MSC. O RGF indica seu próprio período.")

@@ -98,33 +98,33 @@ def resumir(geral, tesouro, escopo, mes):
         return [nome,fmt(geral[chave]),fmt(tesouro[chave])]
 
     des=[linha("Dotação atualizada","dot"),
-         linha("Empenhado até o período","emp"),
-         linha("Saldo integral a empenhar","novos"),
-         linha("Novos empenhos pela média","media")]
+         linha("Empenhado até o período","emp")]
     atual=[linha("(+) Disponibilidade financeira final","disp"),
            linha("(-) Restos a pagar em aberto","rp"),
            linha("(-) Liquidados a pagar","pagar"),
            linha("(-) Empenhados a liquidar","liquidar"),
            linha("(+/−) Ajuste extraorçamentário","ajuste"),
            linha("(=) Liquidez do período","atual")]
-    proj=[linha("(+) Liquidez do período","atual"),
-          linha("(+) Receitas dos meses restantes","rec"),
-          linha("(-) Repasses a realizar à Câmara","rep"),
-          linha("(-) Novos empenhos • saldo integral","novos"),
-          linha("(=) Liquidez projetada • saldo integral","integral"),
-          linha("(-) Novos empenhos • média dos empenhos","media"),
-          linha("(=) Liquidez projetada • média dos empenhos","ritmo")]
-    esc=" • "+escopo
-    nota=f"Saldo integral = dotação menos empenhos. Média = empenhado ÷ {mes} × {12-mes}. "
-    if mes==12:
-        nota="Exercício encerrado. Não há meses a projetar."
-    elif escopo=="Prefeitura":
-        nota+="Repasses excluídos da dotação para dedução em separado (geral / Tesouro) — "+fmt(geral["inc"])+" / "+fmt(tesouro["inc"])+"."
+    comum=[linha("(+) Liquidez do período","atual"),
+           linha("(+) Receitas dos meses restantes","rec"),
+           linha("(-) Repasses a realizar à Câmara","rep")]
     notas=list(dict.fromkeys(geral["avisos"]+tesouro["avisos"]))
     if geral["ajuste"] and geral["ajuste"]==tesouro["ajuste"]:
-        notas.append("Confirmar a atribuição integral do ajuste ao Tesouro.")
-    nota_final=" ".join(notas+["O Tesouro já integra o total. Os métodos são alternativos."])
-    return [("Projeção da despesa"+esc,campos,des,nota),
-            ("Liquidez do período"+esc,campos,atual,
-             "Liquidados a pagar = liquidados menos pagos. A liquidar = empenhados menos liquidados."),
-            ("Liquidez projetada até 31/12"+esc,campos,proj,nota_final)]
+        notas.append("Confirmar a parcela do ajuste extraorçamentário atribuída ao Tesouro.")
+    base="A apuração abrange a Prefeitura." if escopo=="Prefeitura" else "Apuração consolidada."
+    quadros=[("Base da projeção da despesa",campos,des,base+" O Tesouro já integra o total."),
+             ("Liquidez do período",campos,atual," ".join(notas))]
+    if mes==12:
+        return quadros
+    integral="Dotação atualizada menos empenhos acumulados."
+    if escopo=="Prefeitura":
+        if geral["inc"] or tesouro["inc"]:
+            integral+=" Repasses excluídos do saldo para dedução única (geral / Tesouro) — "+fmt(geral["inc"])+" / "+fmt(tesouro["inc"])+"."
+        elif geral["inc"]==tesouro["inc"]==0:
+            integral+=" O saldo informado exclui os repasses à Câmara."
+    for metodo,despesa,resultado,nota in [
+        ("média dos empenhos","media","ritmo",f"Empenhos acumulados ÷ {mes} × {12-mes}."),
+        ("saldo integral da dotação","novos","integral",integral)]:
+        linhas=comum+[linha("(-) Novos empenhos",despesa),linha("(=) Liquidez projetada",resultado)]
+        quadros.append(("Liquidez projetada até 31/12 - "+metodo,campos,linhas,nota))
+    return quadros

@@ -583,6 +583,16 @@ def paginas_parecer(quadro, largura):
     return paginas + ([pagina] if pagina else [])
 
 
+def titulo_exibicao(titulo):
+    import re
+    if titulo in ("Movimentos mensais • receitas","Movimentos mensais • despesas"):
+        return "Movimentos mensais"
+    titulo=titulo.replace(" • Prefeitura, Fonte 01"," - Fonte 01")
+    titulo=re.sub(r" • (Prefeitura|Município)$","",titulo)
+    titulo=re.sub(r" • (20[0-9]{2})$",r" - \1",titulo)
+    return titulo.replace("Despesas por fonte - ","Despesa por fonte - ").replace(" • "," - ")
+
+
 def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
     if recorte is None and secoes is None:
         paginas = ordenar(paginas)
@@ -656,7 +666,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 bloco = rows[n : n + tamanho]
                 custo = (
                     34
-                    + (13 if secao.startswith("Resultado financeiro") else 11.4 if compacto and secao in ("Receitas","Despesas","Despesas por fonte e restos a pagar") else 13 if secao in ("Receitas","Despesas") else 15) * (1 + len(bloco))
+                    + (12 if secao.startswith("Resultado financeiro") else 11.4 if compacto and secao in ("Receitas","Despesas","Despesas por fonte e restos a pagar") else 13 if secao in ("Receitas","Despesas") else 15) * (1 + len(bloco))
                     + 12 * len(simpleSplit(nota, "Helvetica", 10, w - 64))
                 )
                 if atual and custo > livre:
@@ -727,7 +737,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             21, (y - 26 - 33 * len(quadros_pagina) - 12 * notas) / max(1, linhas)
         )
         for titulo, cols, rows, nota in quadros_pagina:
-            texto(31, y, titulo, 13, verde, True, largura=w - 62)
+            texto(31, y, titulo_exibicao(titulo), 13, verde, True, largura=w - 62)
             y -= 7
             larguras = [1] * len(cols)
             if cols[-2:] == ["Avaliação", "Situação"]:
@@ -1130,7 +1140,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
             )
     saida = st.container(border=True, key="saida")
     metodo = saida.toggle(
-        "Mostrar metodologia e incluir no PDF", value=False, key="metodo_relatorio"
+        "Incluir metodologia", value=False, key="metodo_relatorio"
     )
     escolha, acoes = saida.columns([1, 1], vertical_alignment="bottom")
     consolidado = not recorte or (
@@ -1166,6 +1176,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
             if consolidado
             else ["Relatório completo", "Relatório resumido", *opcoes, *quadros_avulsos]
         ),
+        format_func=lambda x: x.replace(" • ", " - "),
         key="saida_" + str((ibge, ano, b, titulos)),
     )
     if selecao == "Relatório resumido":
@@ -1272,9 +1283,10 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                 continue
             with st.expander(secao, expanded=i == 0 or secao == "Metodologia"):
                 for titulo, cols, rows, nota in pagina:
-                    st.markdown("#### " + titulo)
+                    st.markdown("#### " + titulo_exibicao(titulo))
                     st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
-                    st.write(nota)
+                    if nota:
+                        st.caption(nota)
 
 
 
@@ -1372,14 +1384,11 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     if "busca_portal" in ss:
         coleta.acompanhar()
         st.caption(
-            "Consulta em andamento. O relatório será atualizado automaticamente com os meses recebidos."
+            "Atualizando o relatório…"
         )
     if not ativo:
-        st.caption(
-            "Consulte os dados oficiais para ver os resultados, os limites fiscais e as projeções. Os complementos acima são opcionais."
-        )
         return
-    st.subheader(f"{nome} · até {2*b:02d}/{ano}", anchor=False)
+    st.subheader(f"{nome} - até {2*b:02d}/{ano}", anchor=False)
     st.caption(
         "Valores em reais. Orçamento consolidado, pessoal por Poder e restos a pagar do Executivo."
     )

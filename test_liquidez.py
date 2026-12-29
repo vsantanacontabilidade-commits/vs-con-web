@@ -41,11 +41,11 @@ class Liquidez(unittest.TestCase):
                ajuste=-4154506.09,rec=30432476.19,rep=717000,inc=0))]
         def resumir():
             return montar(dict(ano=2026,fim=10),[[("Despesas por fonte • 2026 • Prefeitura",[],rs,"")]],caixas)
-        des,atual,proj=resumir()
+        des,atual,proj,integral=resumir()
         self.assertEqual(des[2][0][-1],"178.057.886,00")
         self.assertEqual(atual[2][-1][1:],["227.406,24","-7.401.988,04"])
         self.assertEqual(proj[2][-1][1:],["2.119.132,89","-7.104.679,13"])
-        self.assertEqual(proj[2][-3][1:],["-29.368.923,35","-8.653.561,47"])
+        self.assertEqual(integral[2][-1][1:],["-29.368.923,35","-8.653.561,47"])
         rs.pop(1)
         self.assertEqual(resumir()[1][2][-1][-1],"—")
 
@@ -56,3 +56,15 @@ class Liquidez(unittest.TestCase):
         self.assertEqual(len(r),1)
         self.assertIn("programas",r[0])
         self.assertIn("02/26, 06/26",r[0])
+
+    def test_apresentacao(self):
+        from gerencial import titulo_exibicao
+        from liquidez import resumir
+        self.assertEqual(titulo_exibicao("Despesas por fonte • 2025 • Prefeitura"), "Despesa por fonte - 2025")
+        self.assertEqual(titulo_exibicao("Movimentos mensais • despesas"),"Movimentos mensais")
+        v=calcular(10,self.base)
+        qs=resumir(v,v,"Prefeitura",10)
+        self.assertEqual(len(qs),4)
+        self.assertTrue(all("•" not in q[0] for q in qs))
+        v=calcular(12,self.base)
+        self.assertEqual(len(resumir(v,v,"Prefeitura",12)),2)
