@@ -71,26 +71,31 @@ def cenarios_despesa(mes, dotacao, empenhado, receita):
     if not 1 <= mes <= 12:
         raise ValueError("Mês inválido")
 
-    def parcela(base, divisor):
-        if mes == 12:
-            return 0.0
-        if base is None:
-            return None
-        return float(
-            (Decimal(str(base)) * (12 - mes) / divisor).quantize(
+    if mes == 12:
+        saldo = media = 0.0
+    else:
+        saldo = f.calc(dotacao, empenhado)
+        if saldo is not None and saldo < 0:
+            saldo = None  # Não projetar novos empenhos negativos.
+        media = None if empenhado is None else float(
+            (Decimal(str(empenhado)) * (12 - mes) / mes).quantize(
                 Decimal(".01"), rounding=ROUND_HALF_UP
             )
         )
-
     saida = []
-    for nome, base, divisor in [
-        ("Dotação atualizada", dotacao, 12),
-        ("Média dos empenhos", empenhado, mes),
-    ]:
-        novos = parcela(base, divisor)
+    for nome, novos in [("Uso integral da dotação", saldo), ("Média mensal dos empenhos", media)]:
         anual = ap.soma(empenhado, novos)
         saida.append((nome, novos, anual, f.calc(receita, anual)))
     return saida
+
+
+def metodologia_despesa(mes):
+    decorridos = "1 mês executado" if mes == 1 else f"{mes} meses executados"
+    restantes = "1 mês em aberto" if mes == 11 else f"{12-mes} meses em aberto"
+    return (
+        "Uso integral da dotação • Subtraia os empenhos acumulados da dotação atualizada. Todo o saldo será empenhado neste cenário.\n"
+        f"Média mensal dos empenhos • Divida os empenhos acumulados por {decorridos} e multiplique por {restantes}."
+    )
 
 
 def projecoes(
@@ -129,11 +134,13 @@ def projecoes(
     if empenhado is not None:
         despesas = cenarios_despesa(mes, dotacao, empenhado, receita)
         if aberto:
-            notas.append(f"Dotação atualizada proporcional • dotação ÷ 12 × {12-mes}. Média mensal dos empenhos • empenhado ÷ {mes} × {12-mes}.")
+            notas.append(metodologia_despesa(mes))
+            if dotacao is not None and empenhado > dotacao:
+                notas.append("Empenhos superiores à dotação. Confira o saldo.")
         else:
             despesas = despesas[:1]
-        for d, (_, novos, total, _) in enumerate(despesas, 1):
-            nome = ("Dotação atualizada proporcional" if d == 1 else "Média mensal dos empenhos") if aberto else "Empenhos"
+        for metodo, novos, total, _ in despesas:
+            nome = metodo if aberto else "Empenhos"
             delta = f.calc(total, dotacao)
             leitura = "Na dotação" if delta == 0 else situacao(delta, "Acima da dotação", "Abaixo da dotação")
             linhas.append([nome, fmt(total), fmt(empenhado), fmt(novos), leitura])
@@ -145,7 +152,7 @@ def projecoes(
         for r, (_, anual) in enumerate(receitas, 1):
             for d, (_, novos, total, _) in enumerate(despesas, 1):
                 saldo = f.calc(anual, total)
-                nome = ("Resultado • dotação proporcional" if d == 1 else "Resultado • média dos empenhos") if aberto else "Resultado"
+                nome = ("Resultado • uso integral da dotação" if d == 1 else "Resultado • média dos empenhos") if aberto else "Resultado"
                 linhas.append([nome, fmt(saldo), fmt(atual), fmt(f.calc(saldo, atual)),
                                situacao(saldo, "Superávit", "Déficit")])
     if not linhas:

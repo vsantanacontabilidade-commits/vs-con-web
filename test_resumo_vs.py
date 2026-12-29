@@ -8,10 +8,22 @@ class TestResumo(unittest.TestCase):
         q=projecoes(10,304209617.41,226597682.33,None,207211590.71,237177700,4.5,45386271.30,2026)
         self.assertEqual(q[2][0][1:4],["254.640.244,22","207.211.590,71","47.428.653,51"])
         self.assertIn("Novembro e dezembro de 2025",q[3])
-        self.assertEqual([r[1] for r in q[2][3:]],["-22.659.041,01","-17.276.974,58"])
+        self.assertEqual([r[1] for r in q[2][3:]],["-49.569.373,19","-17.276.974,58"])
         self.assertNotIn("R2",str(q))
-        self.assertEqual([r[0] for r in q[2][1:3]],["Dotação atualizada proporcional","Média mensal dos empenhos"])
+        self.assertEqual([r[0] for r in q[2][1:3]],["Uso integral da dotação","Média mensal dos empenhos"])
         self.assertNotRegex(str(q),r"\bD[12]\b")
+
+        self.assertEqual(q[2][1][1:4],["304.209.617,41","226.597.682,33","77.611.935,08"])
+        self.assertEqual(q[2][2][1:4],["271.917.218,80","226.597.682,33","45.319.536,47"])
+
+    def test_saldo_e_media(self):
+        from fechamento import cenarios_despesa
+        for mes, dotacao, empenho, esperados in [
+            (3,120,45,(75,135)), (11,100,100,(0,9.09)),
+            (10,None,100,(None,20)), (10,90,100,(None,20)),
+            (12,120,100,(0,0)), (1,120,None,(None,None))
+        ]:
+            self.assertEqual(tuple(r[1] for r in cenarios_despesa(mes,dotacao,empenho,None)),esperados)
 
     def test_ausencia_e_encerramento(self):
         from fechamento import projecoes

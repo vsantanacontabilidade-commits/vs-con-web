@@ -74,7 +74,7 @@ def organizar(blocos,ano,mes,chave):
     saida={}
     proj=get("Projeções para")
     cen=[r for r in proj[2] if r[0].startswith("Projeção da receita")]
-    gastos=[r for r in proj[2] if r[0].startswith(("Dotação atualizada proporcional","Média mensal dos empenhos"))]
+    gastos=[r for r in proj[2] if r[0].startswith(("Uso integral da dotação","Média mensal dos empenhos"))]
     compar=get("Excesso ou frustração")
     resultado=get("Resultados da Execução")
     linhas=[]
@@ -93,11 +93,11 @@ def organizar(blocos,ano,mes,chave):
         dif=saldo(real,base)
         nota="Meta informada" if compar[3].startswith("Meta acumulada") else "Previsão proporcional"
         if dif is not None:
-            texto=f"{nota} de R$ {fmt(base)}. {leitura(dif)} de R$ {fmt(abs(dif))} no período."
+            texto=f"{leitura(dif)} de R$ {fmt(abs(dif))} em relação à {nota.lower()} do período." if dif else "Arrecadação igual à previsão do período."
             add("Execução e cenários",texto)
         else:
             texto="Sem base para comparar a arrecadação com a previsão do período."
-        rec[-1]=(t,c,rows,texto)
+        rec[-1]=(t,c,rows,"" if dif is not None else texto)
     if cen:
         r=cen[0]
         diferenca=saldo(valor(r[1]),prev)
@@ -117,8 +117,10 @@ def organizar(blocos,ano,mes,chave):
     anual=valor(cen[0][1]) if cen else None
     if gastos:
         saldos=[saldo(anual,valor(r[1])) for r in gastos]
-        margem=saldo(valor(dotacao),valor(gastos[0][2]))
-        nota=f"Saldo da dotação após os empenhos do período • R$ {fmt(margem)}. " if margem is not None else ""
+        from fechamento import metodologia_despesa
+        nota=metodologia_despesa(mes)
+        if valor(dotacao) is not None and valor(gastos[0][2]) is not None and valor(dotacao)<valor(gastos[0][2]):
+            nota+=" Empenhos superiores à dotação. Confira o saldo."
         des.insert(1,("Projeção da despesa",["Método","Dotação atualizada","Empenhado","A empenhar","Até 31/12","Receita − despesa"],
                    [[r[0],dotacao,r[2],r[3],r[1],fmt(x)] for r,x in zip(gastos,saldos)],
                    nota.strip()))

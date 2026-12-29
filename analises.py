@@ -525,7 +525,7 @@ def metodologia():
             ],
             [
                 "Cenários de despesa",
-                "Ao empenhado, acrescente a dotação atualizada ÷ 12 ou os empenhos ÷ meses decorridos, vezes os meses restantes.",
+                "Some aos empenhos o saldo integral da dotação ou a média mensal empenhada multiplicada pelos meses restantes.",
             ],
             [
                 "Despesa",

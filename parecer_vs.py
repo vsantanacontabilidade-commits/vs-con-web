@@ -180,7 +180,7 @@ def minuta(p,paginas,alertas,parecer,tc):
                     favor.append(f"{r[0]} = R$ {r[2]}.")
                 elif titulo.startswith("Duodécimos •") and r[0]=="Acumulado" and r[4]!="—":
                     contexto.append(f"Repasses à Câmara no ano até {MESES[p['fim']-1]}, todas as fontes, R$ {r[4]}.")
-                elif titulo.startswith("Projeções para") and r[0].startswith(("Projeção da receita","Dotação atualizada proporcional","Média mensal dos empenhos")) and r[1]!="—":
+                elif titulo.startswith("Projeções para") and r[0].startswith(("Projeção da receita","Uso integral da dotação","Média mensal dos empenhos")) and r[1]!="—":
                     contexto.append(f"{r[0]} até dezembro, R$ {r[1]}.")
                 elif titulo.startswith("Projeções para") and r[0].startswith("Resultado") and r[-1]=="Superávit":
                     favor.append(f"{r[0]} • superávit projetado de R$ {r[1]}.")
