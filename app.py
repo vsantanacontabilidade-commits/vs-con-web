@@ -1864,28 +1864,25 @@ def main():
         p = matriz.carregar(p)
     if isolado:
         filtro = grupo if grupo in tcesp.CATEGORIAS else None
-        orgaos = tcesp.orgaos(p, filtro)
-        orgaos = sorted(
-            set(orgaos)
-            | {
-                o
-                for tabela in p.get("quadros", {}).values()
-                for o in tabela["Órgão"]
-                if not filtro or tcesp.categoria(o) == filtro
-            }
-        )
-        if filtro:
-            resultado.caption(
-                "Agrupamento sugerido pelo nome publicado. Para pesquisar em todos os órgãos, use Isolado por nome."
+        atuais = tcesp.orgaos(p)
+        todos = tcesp.orgaos(p, historico=True)
+        sugeridos = [n for n in atuais if not filtro or tcesp.categoria(n)==filtro]
+        ampliar = False
+        if len(todos) > len(sugeridos):
+            ampliar = resultado.checkbox(
+                "Pesquisar todos os órgãos do município",
+                key=f"ampliar_{ctx}_{grupo}",
+                help="Inclui outras categorias e nomes do exercício anterior. A consulta mantém somente os lançamentos do órgão selecionado.",
             )
+        orgaos = todos if ampliar else sugeridos
         orgao = None
         if orgaos:
             orgao = resultado.selectbox(
                 "Órgão",
                 orgaos,
-                index=0 if len(orgaos) == 1 else None,
+                index=0 if len(orgaos) == 1 and not ampliar else None,
                 placeholder="Selecione o órgão",
-                key=f"orgao_{ctx}_{grupo}",
+                key=f"orgao_{ctx}_{grupo}_{ampliar}",
             )
         if not orgaos and grupo == "Câmara" and p.get("consultado") and not arquivos and (curto or projecao):
             orgao = "Câmara Municipal de " + nome
@@ -1897,9 +1894,9 @@ def main():
         if not orgao:
             if orgaos:
                 resultado.info("Escolha o órgão para ver os valores isolados.")
-            elif filtro and tcesp.orgaos(p):
+            elif filtro and todos:
                 resultado.warning(
-                    f"Nenhum nome encontrado em {grupo} no período. Confira a lista em Isolado por nome."
+                    f"Nenhum nome encontrado em {grupo} no período. Marque Pesquisar todos os órgãos do município."
                 )
             elif "busca_portal" in ss:
                 resultado.info(
@@ -1916,7 +1913,10 @@ def main():
             if p.get("consultado") or p["tcesp"].get("partes"):
                 cobertura(p)
             return
-        p = {**p, "orgao": orgao, "locais": {}}
+        if ampliar and orgao in todos and orgao not in atuais:
+            resultado.warning("Órgão localizado apenas no exercício anterior. Importe os movimentos do período selecionado.")
+            return
+        p = {**p, "orgao": orgao, "locais": {}, "perfil": tcesp.categoria(orgao)}
     if (
         (curto or projecao)
         and not arquivos
