@@ -260,14 +260,14 @@ def organizar(blocos,ano,mes,chave):
         frase=f"Até {MESES[mes-1]}, o Município registrou {situacao} orçamentário"
         frase+=(f" de R$ {fmt(abs(orc))}" if orc else "")+" pelo critério da despesa empenhada."
         if ger is not None and ger>=orc:
-            frase+=f" Restam R$ {fmt(ger-orc)} em empenhos a liquidar."
+            frase+=f" Os empenhos a liquidar somam R$ {fmt(ger-orc)}."
             if ger>0:
-                frase+=f" O superávit de R$ {fmt(ger)} pela liquidação exclui esses compromissos e não comprova disponibilidade de caixa."
+                frase+=f" A arrecadação superou as liquidações em R$ {fmt(ger)}. Essa diferença não representa caixa livre."
             elif ger<0:
                 frase+=f" Mesmo considerando apenas as liquidações, a receita ficou R$ {fmt(-ger)} abaixo da despesa."
         conclusao.append(frase)
     else:
-        conclusao.append("A análise do resultado orçamentário depende da conferência da arrecadação e dos empenhos do período.")
+        conclusao.append("Falta conferir a arrecadação e os empenhos para apurar o resultado orçamentário.")
     if orc is None and texto:
         conclusao.append(texto)
     if mes<12:
@@ -275,13 +275,13 @@ def organizar(blocos,ano,mes,chave):
         if m:
             espaco,novos,ajuste=m
             if espaco>=0:
-                conclusao.append(f"Para fechar em equilíbrio, a margem estimada para novos empenhos é de R$ {fmt(espaco)}. O ritmo atual indica R$ {fmt(novos)}.")
+                conclusao.append(f"A receita projetada comporta R$ {fmt(espaco)} em novos empenhos até dezembro. Pelo ritmo atual, a estimativa é de R$ {fmt(novos)}.")
             else:
                 conclusao.append(f"Mesmo sem novos empenhos, faltariam R$ {fmt(-espaco)} para cobrir os compromissos já assumidos.")
             if espaco<0:
                 acoes.append("Finanças deve reavaliar os empenhos vigentes e a previsão de receita. Suspender novos gastos discricionários, isoladamente, não cobriria a diferença.")
             elif ajuste>0:
-                acoes.append(f"A equipe de Finanças deve rever R$ {fmt(ajuste)} dos gastos projetados, preservar obrigações legais e conferir o caixa por fonte.")
+                acoes.append(f"Recomenda-se revisar R$ {fmt(ajuste)} em despesas previstas, preservar as obrigações legais e conferir o caixa por fonte.")
         cenarios={r[0]:saldo(anual,valor(r[1])) for r in gastos}
         media=cenarios.get("Média mensal dos empenhos")
         integral=cenarios.get("Uso integral da dotação")
@@ -299,7 +299,7 @@ def organizar(blocos,ano,mes,chave):
             if not m or m[2]<=0:
                 acoes.append("Finanças deve revisar os empenhos a liquidar e conferir o caixa e a receita esperada por fonte antes de autorizar novas despesas.")
     elif orc is not None and orc<0:
-        acoes.append("No encerramento, a A Contabilidade deve conciliar os empenhos, os restos a pagar e o caixa por fonte.")
+        acoes.append("No encerramento, a Contabilidade deve conciliar os empenhos, os restos a pagar e o caixa por fonte.")
     for r in fiscal[2]:
         if valor(r[3]) is not None and any(k in r[0].lower() for k in ("primário","nominal")) and valor(r[3])<0:
             riscos.append(f"O resultado {r[0].split(' •')[0].lower()} ficou R$ {fmt(-valor(r[3]))} abaixo da meta anual."+(" A diferença parcial, por si só, não comprova descumprimento." if mes<12 else ""))
@@ -331,7 +331,7 @@ def organizar(blocos,ano,mes,chave):
         conferir.append("Análise prejudicada por falta de confirmação dos dados de "+lista+".")
         acoes.append("Conferir in loco com a Contabilidade do município as receitas vinculadas, os rendimentos e as despesas elegíveis de "+lista+". Registrar os documentos que fundamentam a validação.")
     if total!="—":
-        conclusao.append(f"Repasses à Câmara acumulados no ano de R$ {total}.")
+        conclusao.append(f"Os repasses à Câmara somaram R$ {total}.")
     if faltou_repasse:
         conferir.append("Não foi possível confirmar os valores devidos ou as datas dos duodécimos da Câmara.")
         acoes.append("Conferir valores e datas dos repasses à Câmara nos extratos e comprovantes do município.")
