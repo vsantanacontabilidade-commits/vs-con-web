@@ -215,11 +215,11 @@ def soma_cent(df, col):
 def por_grupo(p, k, etapas):
     tabela = filtrar(p, k)
     receita = k == "rec"
-    campo = p.get("filtro_fonte", ("Fonte de recurso",))[0]
+    campo = "Fonte de recurso"
     nomes = orc.CAMPOS[k]
     if tabela is not None:
         tab = tabela.copy()
-        fonte = tab[campo]
+        fonte = tab.get(campo, pd.Series("", index=tab.index))
         codigo = tab["Código"]
         origem = "Planilha acumulada"
     else:
@@ -252,14 +252,12 @@ def por_grupo(p, k, etapas):
                 origem += " • eventos sem classificação excluídos"
     if not len(tab):
         return [], []
-    if not p.get("filtro_fonte") and not fonte.fillna("").ne("").any():
-        alternativa = (
-            tab["Fonte STN"] if tabela is not None else fr.codigos(tab, "fonte_stn")
-        )
-        if alternativa.fillna("").ne("").any():
-            campo = "Fonte STN"
-            fonte = alternativa
-    tab["_fonte"] = fonte.fillna("").replace("", "Sem fonte identificada")
+    # Uma fonte nacional não determina o código local do AUDESP.
+    local = fonte
+    local = local.fillna("").astype(str).str.strip().str.zfill(2).where(
+        local.fillna("").astype(str).str.strip().str.fullmatch(r"[0-9]{1,2}"), ""
+    )
+    tab["_fonte"] = local.replace("", "Sem fonte identificada")
     tab["_cat"] = (
         codigo.fillna("")
         .astype(str)
