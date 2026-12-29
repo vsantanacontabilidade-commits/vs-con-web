@@ -47,6 +47,16 @@ st.set_page_config(
 )
 
 BASE_DIR = Path(__file__).resolve().parent
+# Uma sessão em execução pode conservar referências ao cadastro anterior.
+# Atualize os objetos compartilhados sem desfazer os vínculos existentes.
+if len(MUNICIPIOS) < 644:
+    import json
+    cadastro_sp = json.loads((BASE_DIR / "cidades_sp.json").read_text(encoding="utf-8"))
+    MUNICIPIOS.update({nome:dict(ibge=ibge,slug=slug,audesp=siafi.lstrip("0"))
+                       for nome,ibge,slug,siafi in cadastro_sp})
+if len(db.CIDADES) != len(MUNICIPIOS):
+    db.CIDADES.update({m["ibge"]:(nome,m["slug"]) for nome,m in MUNICIPIOS.items()})
+
 st.html(BASE_DIR / "portugues.html", unsafe_allow_javascript=True)
 
 LOGO_HTML = (
@@ -524,7 +534,7 @@ def tela_login() -> None:
                     "Município",
                     list(MUNICIPIOS),
                     index=None,
-                    placeholder="Selecione o município",
+                    placeholder=f"Pesquise entre {len(MUNICIPIOS)} municípios",
                 )
                 login = st.text_input(
                     "Usuário",
@@ -1439,7 +1449,7 @@ def main():
         )
         st.text(user["nome"])
         if admin:
-            st.caption("Consultoria • 644 municípios do TCE-SP")
+            st.caption(f"Consultoria • {len(MUNICIPIOS)} municípios do TCE-SP")
         area = st.radio(
             "Navegação",
             [
