@@ -1018,6 +1018,23 @@ def complementar_saldos(p, saldos):
     return valores
 
 
+def completar_execucao(p,saldos):
+    """Usa os dois conjuntos de dados sem adicionar uma fonte à outra."""
+    dados=dict(saldos)
+    if p.get("orgao") or p.get("filtro_fonte") or p.get("inicio")!=1:
+        return dados
+    v,_,completos,_=recortar(p)
+    for key,nome in (("Total - Atualizada","Previsão atualizada"),
+                     (ap.DESPESAS[1],"Dotação atualizada"),
+                     ("Total - Arrecadada","Receita arrecadada"),
+                     *zip(ap.DESPESAS[2:],("Empenhada","Liquidada","Paga"))):
+        if dados.get(key) is not None or v.get(nome) is None:
+            continue
+        if nome in completos or nome in ("Previsão atualizada","Dotação atualizada"):
+            dados[key]=v[nome]
+    return dados
+
+
 def relatorio_municipal(p, d, g, ref, leg, saldos, cenario, documentos):
     b = p["fim"] // 2
     a = f.anexo(d, 1)
@@ -1030,7 +1047,7 @@ def relatorio_municipal(p, d, g, ref, leg, saldos, cenario, documentos):
         ["Total - Arrecadada", *ap.DESPESAS[2:]],
         ["Receita arrecadada", "Empenhada", "Liquidada", "Paga"],
     ):
-        if nome in proj and chave not in valores:
+        if nome in proj and valores.get(chave) is None:
             if (
                 oficiais[
                     ["Receita arrecadada", "Empenhada", "Liquidada", "Paga"].index(nome)
@@ -1343,6 +1360,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         ss.pop(f"vs_fontes_{ibge}_{ano-1}_{2*b}", None)
         ss.pop(f"orc_msc_{ibge}_{ano}_{2*b}", None)
         ss.pop(f"msc_{ibge}_{ano}_{2*b}", None)
+        ss.pop(f"hist_msc_{ibge}_{ano-1}_{2*b}", None)
         ss.pop(f"comparativo_{ibge}_{ano}_12", None)
         ss.pop(f"comparativo_{ibge}_{ano}_{2*b}", None)
         base = dict(ibge=ibge, ano=ano, fim=2 * b, inicio=1, mun_nome=nome)
@@ -1494,10 +1512,11 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
             "Sem movimentos do TCE-SP. Confira as declarações disponíveis ou importe os arquivos do município."
         )
     visao = matriz.carregar(visao)
-    calculo = complementar_saldos(visao, saldos)
+    msc = complementar_saldos(visao, saldos)
+    calculo = completar_execucao(visao,msc)
     evolucao(visao)
     paginas = relatorio_municipal(visao, d, g, ref, leg, calculo, cenario, documentos)
-    if calculo.keys() - saldos.keys() and any(x is None for x in f.conta(f.anexo(d,1))):
+    if msc.keys() - saldos.keys() and any(x is None for x in f.conta(f.anexo(d,1))):
         quadro = paginas[0][0]
         paginas[0][0] = (*quadro[:3], quadro[3] + " Saldos acumulados da MSC do Siconfi.")
     titulos = [
