@@ -197,7 +197,7 @@ def quadro(p, atual, ant, dez, cenario, saldos):
     import tcesp
 
     antes = None
-    partes = db.carregar_lote(p["ibge"], ano - 1, 1, m, ("receitas",))
+    partes = {k:v for k,v in consultoria.anterior(p)["tcesp"]["partes"].items() if k[1]=="receitas"}
     if len(partes) == m:
         antes = consultoria.movimentos(
             dict(tes, ano=ano - 1, tcesp=tcesp.montar(partes, {}, m))
