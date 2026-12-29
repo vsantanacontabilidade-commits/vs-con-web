@@ -207,6 +207,12 @@ def ler_base(data, tipo, p, *, substituir=False):
             "receitacorrenteliquida",
         ],
         **fr.ALIAS,
+        "natureza_receita": ["naturezareceita","naturezadareceita"],
+        "cd_natureza_receita": ["cdnaturezareceita","codigonaturezareceita"],
+        "natureza_despesa": ["naturezadespesa","naturezadadespesa"],
+        "cd_natureza_despesa": ["cdnaturezadespesa","codigonaturezadespesa"],
+        "ds_categoria_economica": ["dscategoriaeconomica","categoriaeconomica"],
+        "ds_elemento_despesa": ["dselementodespesa","elementodespesa"],
         "ds_alinea": ["dsalinea", "alinea"],
         "ds_cd_aplicacao_fixo": ["dscdaplicacaofixo", "codigoaplicacao"],
     }
