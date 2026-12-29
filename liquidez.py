@@ -68,6 +68,10 @@ def montar(p,paginas,entradas):
                 d[k]=valor(v)
         if escopo=="Prefeitura":
             rs=linhas(f"Despesas por fonte • {p['ano']} • Prefeitura")
+            if not rs and p.get("orgao") and not p.get("filtro_fonte"):
+                import tcesp
+                if tcesp.categoria(p["orgao"])=="Prefeitura":
+                    rs=linhas(f"Despesas por fonte • {p['ano']}")
             selecionadas=[r for r in rs if (str(r[0]).strip() in ("01","91") if fonte else r[0].startswith("Total"))]
             if (fonte and sorted(r[0] for r in selecionadas)==["01","91"]) or (not fonte and len(selecionadas)==1):
                 for k,coluna in zip(("dot","emp","liq","pago"),zip(*(r[1:5] for r in selecionadas))):
@@ -86,7 +90,18 @@ def montar(p,paginas,entradas):
             for r in linhas("Projeções para"):
                 if r[0]=="Projeção da receita":
                     preencher("rec",r[3])
-        saida.append(calcular(p["fim"],d,escopo))
+        # Dados da consulta e valores explícitos precedem o histórico.
+        anterior=d.get("_anterior")
+        if anterior:
+            for k,v in anterior.items():
+                if k=="rp" and (d.get("proc") is not None or d.get("nproc") is not None):
+                    continue
+                if d.get(k) is None:
+                    d[k]=v
+        resultado=calcular(p["fim"],d,escopo)
+        if anterior:
+            resultado["avisos"].insert(0,"Complemento do PDF anterior da Prefeitura. Confira os saldos.")
+        saida.append(resultado)
     return resumir(*saida,entradas[0][0],p["fim"])
 
 
@@ -128,3 +143,48 @@ def resumir(geral, tesouro, escopo, mes):
         linhas=comum+[linha("(-) Novos empenhos",despesa),linha("(=) Liquidez projetada",resultado)]
         quadros.append(("Liquidez projetada até 31/12 - "+metodo,campos,linhas,nota))
     return quadros
+
+
+def recuperar_pdf(data, p):
+    """Recupera somente uma apuração da Prefeitura, com conferência dos dois cenários."""
+    import re
+    import pypdfium2 as pdf
+    from resumo_vs import MESES
+    with pdf.PdfDocument(data) as doc:
+        if not 1 <= len(doc) <= 30:
+            raise ValueError
+        textos = [pg.get_textpage().get_text_bounded().casefold() for pg in doc]
+    municipio = p['mun_nome'].strip().casefold().removesuffix(' - sp')
+    cab = textos[0].splitlines()
+    if f'município {municipio} - sp' not in cab or p.get('inicio',1)!=1 or p.get('filtro_fonte'):
+        raise ValueError
+    if f"período analisado janeiro a {MESES[p['fim']-1]} de {p['ano']}" not in cab:
+        raise ValueError
+    texto, = [t for t in textos if 'base da projeção da despesa' in t]
+    if 'prefeitura' not in texto or 'todas as fontes tesouro • 01 + 91' not in texto:
+        raise ValueError
+    linhas=texto.splitlines()
+    def par(label, i=0):
+        linha=[l for l in linhas if l.startswith(label+' ')][i]
+        a,b=linha[len(label):].split()
+        if not all(re.fullmatch(r'-?[0-9.]+,[0-9]{2}', x) for x in (a,b)):
+            raise ValueError
+        return valor(a),valor(b)
+    dados={k:par(label) for k,label in [
+        ('dot','dotação atualizada'),('emp','empenhado até o período'),
+        ('disp','(+) disponibilidade financeira final'),('rp','(-) restos a pagar em aberto'),
+        ('ajuste','(+/−) ajuste extraorçamentário'),('rec','(+) receitas dos meses restantes'),
+        ('rep','(-) repasses a realizar à câmara')]}
+    saida=[]
+    for i in range(2):
+        d={k:v[i] for k,v in dados.items()}
+        d['liq']=d['emp']-par('(-) empenhados a liquidar')[i]
+        d['pago']=d['liq']-par('(-) liquidados a pagar')[i]
+        d['inc']=d['dot']-d['emp']-par('(-) novos empenhos',1)[i]
+        calc=calcular(p['fim'],d)
+        if (calc['atual'],calc['ritmo'],calc['integral'],calc['media']) != (
+            par('(=) liquidez do período')[i],par('(=) liquidez projetada')[i],
+            par('(=) liquidez projetada',1)[i],par('(-) novos empenhos')[i]):
+            raise ValueError
+        saida.append(d)
+    return saida
