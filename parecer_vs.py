@@ -254,8 +254,8 @@ def minuta(p,paginas,alertas,parecer,tc):
             if titulo.startswith("Resultados da Execução"):
                 saldos={r[0].split()[-1]:r[2] for r in rows if r[0].startswith("Receita arrecadada -") and r[2]!="—"}
                 if saldos.get("empenhada","").startswith("-") and "liquidada" in saldos and not saldos["liquidada"].startswith("-"):
-                    contexto.insert(0,"A receita cobre as liquidações, mas os empenhos excedem a arrecadação em R$ "+saldos["empenhada"][1:]+". A diferença decorre de compromissos ainda não liquidados.")
-                    acoes.insert(0,"Revisar os empenhos a liquidar e compatibilizar novas contratações com a receita esperada até dezembro.")
+                    contexto.insert(0,"A arrecadação cobre as despesas liquidadas. Os empenhos, porém, superam a receita em R$ "+saldos["empenhada"][1:]+". A diferença decorre de compromissos ainda não liquidados.")
+                    acoes.insert(0,"Antes de contratar, revisar os empenhos a liquidar e conferir a receita prevista até dezembro.")
     cenarios=[x for x in contra if x.startswith("Resultado • R") and "Déficit de R$ " in x]
     if len(cenarios)==4:
         valores=sorted((x.split("R$ ")[-1].rstrip(".") for x in cenarios),key=lambda v:float(v.replace(".","").replace(",",".")))
@@ -265,7 +265,7 @@ def minuta(p,paginas,alertas,parecer,tc):
         acoes.append("Conferir os balancetes por fonte e os saldos de restos a pagar antes de fechar a análise.")
     if p.get("orgao") or p.get("filtro_fonte"):
         linhas.append(["Abrangência","Limites e repasses são referências do ente ou Poder, sem rateio pela fonte."])
-    for nome,lista in [("Execução e cenários",contexto),("Situações favoráveis",favor or ["Sem evidência suficiente para destacar situação favorável."]),("Situações desfavoráveis",contra or ["Sem ocorrência desfavorável nos testes concluídos."]),("A conferir",pend),("Recomendações",acoes)]:
+    for nome,lista in [("Execução e cenários",contexto),("Situações favoráveis",favor or ["Os dados disponíveis não permitem confirmar resultados favoráveis."]),("Situações desfavoráveis",contra or ["As verificações concluídas não apontaram riscos nos itens analisados."]),("A conferir",pend),("Recomendações",acoes)]:
         linhas.extend([nome,item] for item in dict.fromkeys(lista))
     linhas.extend([["Emissão",f"Araçoiaba da Serra, {hoje.day} de {MESES[hoje.month-1]} de {hoje.year}."],["Responsável","VS SANTANA CONTABILIDADE LTDA"]])
     return "Minuta para revisão do contador • Parecer técnico",["Tema","Análise"],linhas,""
