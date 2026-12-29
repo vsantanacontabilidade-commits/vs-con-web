@@ -451,7 +451,7 @@ def resumo_des(p, df):
         dados, _, ok, _ = recortar(p)
         valores = [
             dados.get("Dotação atualizada"),
-            *[dados.get(k) if k in ok or p["inicio"] > 1 else None for k in DES[1:]],
+            *[dados.get(k) if k in ok or p["inicio"] > 1 else None for k in ("Empenhada","Liquidada","Paga")],
         ]
     if p["inicio"] == 1 and any(v is None for v in valores):
         base = matriz.recorte(p, p["fim"])
@@ -542,6 +542,72 @@ def projecao_fonte01(quadro):
     )
 
 
+def natureza_padrao(p,k,nat):
+    """Completa lacunas apenas com dados do mesmo recorte e competência."""
+    from resumo_vs import valor
+    receita=k=="rec"
+    cols=["Categoria","Prevista","Atualizada","Arrecadada","Execução"] if receita else ["Categoria","Fixada","Atualizada","Empenhada","Liquidada","Paga"]
+    nomes=["Correntes","De capital"]
+    linhas={r[0]:list(r) for r in nat[2]} if nat else {}
+    nota=nat[3] if nat else "Aguardando balancete por natureza."
+    total=next((x for x in linhas if x.startswith("Total")),"Total")
+    if "Outras ou sem código" in linhas:
+        nomes.append("Outras ou sem código")
+    n=3 if receita else 5
+    for nome in nomes+[total]:
+        linhas.setdefault(nome,[nome]+["—"]*n)
+    if p["inicio"]==1 and not p.get("filtro_fonte") and (not p.get("orgao") or tcesp.categoria(p["orgao"])=="Câmara"):
+        for classe in (5,6):
+            df=matriz.recorte(p,p["fim"],classe)
+            if df is None:
+                continue
+            df=df[df.grupo.eq(k)]
+            if df.empty:
+                continue
+            cat=df.natureza.astype(str).str[0].map({"1":"Correntes","7":"Correntes","2":"De capital","8":"De capital"} if receita else {"3":"Correntes","4":"De capital"})
+            for i,col in enumerate(matriz.COLS[:n],1):
+                if (i==1)!=(classe==5) or col not in df or df[col].isna().any():
+                    continue
+                declarado=valor(linhas[total][i])
+                soma=Decimal(int(df[col].sum()))/100
+                if declarado is not None and declarado!=soma:
+                    continue
+                if all(linhas[x][i]=="—" for x in nomes) and not df.loc[cat.isna(),col].ne(0).any():
+                    for label,grupo in df.groupby(cat):
+                        linhas[label][i]=an.fmt(Decimal(int(grupo[col].sum()))/100)
+                    if "MSC" not in nota:
+                        nota+=" Complemento da MSC."
+                if linhas[total][i]=="—":
+                    linhas[total][i]=an.fmt(Decimal(int(df[col].sum()))/100)
+    if p["inicio"]==1 and not p.get("orgao") and not p.get("filtro_fonte") and "Outras ou sem código" not in nomes:
+        from gerencial import recortar, classificar
+        etapas=["Receita arrecadada"] if receita else ["Empenhada","Liquidada","Paga"]
+        if any(all(linhas[x][i]=="—" for x in nomes) for i in range(3,n+1)):
+            _,_,cobertura,_=recortar(p)
+            base=an.por_grupo(p,k,classificar)[1]
+            detalhe={r[0]:r for r in base[2]} if base else {}
+            for i,etapa in enumerate(etapas,3):
+                if etapa not in cobertura or "Outras ou sem código" in detalhe or not all(linhas[x][i]=="—" for x in nomes):
+                    continue
+                t=valor(detalhe["Total recebido"][i]) if detalhe else None
+                if t is None or valor(linhas[total][i]) not in (None,t):
+                    continue
+                for x in nomes:
+                    if x in detalhe:
+                        linhas[x][i]=detalhe[x][i]
+                linhas[total][i]=an.fmt(t)
+                if "Complemento da execução" not in nota:
+                    nota+=" Complemento da execução pelo balancete ou pelos movimentos do TCE-SP."
+    if receita:
+        for r in linhas.values():
+            a,b=valor(r[2]),valor(r[3])
+            if len(r)==4:
+                r.append("—")
+            if r[4]=="—" and a and b is not None:
+                r[4]=an.fmt(b*100/a)+"%"
+    return ("",cols,[linhas[x] for x in nomes+[total]],nota)
+
+
 def organizar(p, pares, d, ant, prev, doc):
     from gerencial import classificar
 
@@ -567,7 +633,7 @@ def organizar(p, pares, d, ant, prev, doc):
                 .replace("Traço indica ausência de lançamento identificado. ", ""),
             )
         lista = [mov]
-        if k == "rec":
+        if k == "rec" and (not p.get("orgao") or tcesp.categoria(p["orgao"])=="Prefeitura"):
             qts = [tributos(a, doc.get(("Receitas", a["ano"]), {})) for a in anos]
             lista.append(
                 (
@@ -589,7 +655,7 @@ def organizar(p, pares, d, ant, prev, doc):
                 )
             )
 
-        else:
+        elif k == "des":
             dados = [resumo_des(prev, ant), resumo_des(p, d)]
             lista.append(
                 (
@@ -613,17 +679,9 @@ def organizar(p, pares, d, ant, prev, doc):
         )
         if not nat:
             nat = an.por_grupo(p, k, classificar)[1]
-        if nat:
-            lista.append((f"{nome} por natureza • {ano}", *nat[1:]))
-        else:
-            lista.append(
-                (
-                    f"{nome} por natureza • {ano}",
-                    ["Categoria", "Situação"],
-                    [["Corrente e capital", "Falta a classificação por natureza"]],
-                    "Importe o balancete com códigos de natureza.",
-                )
-            )
+        if not nat or any("—" in r for r in nat[2]) or len(nat[2])<3 or (k=="rec" and len(nat[1])==4):
+            nat=natureza_padrao(p,k,nat)
+        lista.append((f"{nome} por natureza • {ano}", *nat[1:]))
         blocos[nome] = lista
     blocos["Despesas por fonte"] = [
         fonte(a, doc.get(("Despesas", a["ano"]), {})) for a in anos
@@ -631,7 +689,7 @@ def organizar(p, pares, d, ant, prev, doc):
     blocos["Restos a pagar"] = [
         restos(a["ano"], doc.get(("Restos", a["ano"]), {})) for a in anos
     ] + [q for q in qs if q[0].startswith("Restos a pagar do Executivo")]
-    if doc.get(("Receitas", "prefeitura")) and "Receitas" in blocos:
+    if doc.get(("Receitas", "prefeitura")) and len(blocos.get("Receitas",[]))>=3:
         blocos["Receitas"][1] = impostos_fonte01(p,doc)
         projecao = projecao_fonte01(blocos["Receitas"][1])
         if projecao:
