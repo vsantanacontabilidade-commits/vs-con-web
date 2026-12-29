@@ -102,6 +102,10 @@ def comparar(ano, atual, anterior, nota, camara=False):
 def anterior(p, atualizar=False):
     ano = p["ano"] - 1
     partes = db.carregar_lote(p["ibge"], ano, p["inicio"], p["fim"], db.TIPOS)
+    partes.update({k:v for k,v in (p.get("anterior") or {}).get("partes",{}).items()
+                   if p["inicio"] <= k[0] <= p["fim"] and k[1] in db.TIPOS
+                   and not v.empty and "competencia" in v
+                   and v.competencia.eq(f"{k[0]:02d}/{ano}").all()})
     if atualizar:
         slug = db.CIDADES[p["ibge"]][1]
 
@@ -142,7 +146,7 @@ def comparativo(p, d=None):
             nota += "Declaração anterior indisponível."
         return comparar(ano, declaracao(d), declaracao(ant), nota)
     a = anterior(p)
-    if len(a["tcesp"]["partes"]) < 2 * (fim - p["inicio"] + 1):
+    if "busca_portal" not in st.session_state and len(a["tcesp"]["partes"]) < 2 * (fim - p["inicio"] + 1):
         if st.button(f"Buscar meses pendentes de {ano-1} no TCE-SP"):
             with st.spinner("Consultando o mesmo intervalo do ano anterior…"):
                 a = anterior(p, True)
