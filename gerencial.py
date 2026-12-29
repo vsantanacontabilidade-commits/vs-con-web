@@ -602,19 +602,16 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         if recorte is None
         else ["Análise do recorte", "Referência municipal"]
     )
-    periodo = (
-        f"Acumulado até {mes:02d}/{ano}"
-        if recorte is None
-        else f'{recorte["inicio"]:02d} a {mes:02d}/{ano}'
-    )
-
+    meses = "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro".split()
+    inicio = recorte["inicio"] if recorte else 1
+    periodo = meses[inicio-1].capitalize()
+    if inicio != mes:
+        periodo += " a " + meses[mes-1]
+    periodo += f" de {ano}"
+    identificacao = [("Município", f"{nome} - SP"), ("Período analisado", periodo), ("Moeda", "Real (R$)")]
     if recorte:
-        periodo += (
-            " • "
-            + (recorte.get("orgao") or "Consolidado")
-            + " • "
-            + " ".join(recorte.get("filtro_fonte") or ("Todas as fontes",))
-        )
+        fonte = " ".join(recorte.get("filtro_fonte") or ("Todas as fontes",))
+        identificacao.append(("Abrangência", (recorte.get("orgao") or "Consolidado") + " - " + fonte))
     out = BytesIO()
     w, h = landscape(A4)
     doc = Canvas(out, pagesize=(w, h), invariant=True)
@@ -642,7 +639,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             folhas.extend((secao, parte) for parte in paginas_parecer(pag[0], w - 68))
             continue
         atual = []
-        livre = h - 124
+        livre = h - 124 - (27 if recorte else 13) if not folhas else h - 124
         for nomeq, cols, rows, nota in pag:
             capacidade = max(
                 2,
@@ -672,7 +669,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 if atual and custo > livre:
                     folhas.append((secao, atual))
                     atual = []
-                    livre = h - 124
+                    livre = h - 124 - (27 if recorte else 13) if not folhas else h - 124
                 atual.append(
                     (nomeq + (" • continuação" if n else ""), cols, bloco, nota)
                 )
@@ -683,27 +680,20 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         if quadros_pagina[0][0].startswith("Despesas por função"):
             secao = "Despesas por função"
         doc.setFillColor(HexColor(azul))
-        doc.rect(0, h - 70, w, 70, fill=1, stroke=0)
-        doc.drawImage(str(LOGO), 31, h - 53, 65, 37, mask=[0, 100, 0, 146, 0, 182])
-        texto(
-            112,
-            h - 31,
-            secao,
-            19,
-            "#ffffff",
-            True,
-        )
-        texto(
-            112,
-            h - 51,
-            f"{nome}  /  SP     •     {periodo}     •     Valores em R$",
-            11,
-            "#d5e5f3",
-            largura=w - 212,
-        )
-        texto(w - 31, h - 31, "VS CON   /   GERENCIAL", 11, "#ffffff", True, True)
-        texto(w - 31, h - 51, f"{i + 1}  /  {len(folhas)}", 11, "#ffffff", False, True)
-        y = h - 94
+        doc.rect(0, h - 40, w, 40, fill=1, stroke=0)
+        doc.drawImage(str(LOGO), 31, h - 34, 49, 28, mask=[0, 100, 0, 146, 0, 182])
+        texto(90, h - 26, "VS Con", 17, "#ffffff", True)
+        if i == 0:
+            for k, (rotulo, valor) in enumerate(identificacao):
+                texto(31, h-55-14*k, rotulo, 11, azul, True)
+                texto(150, h-55-14*k, valor, 11, azul, largura=w-455 if k<3 else w-185)
+            texto(w-31, h-69, titulo_exibicao(secao), 15, azul, True, True, largura=265)
+            y = h-65-14*len(identificacao)
+        else:
+            texto(31, h-65, titulo_exibicao(secao), 16, azul, True, largura=w-62)
+            y = h-90
+        doc.setStrokeColor(HexColor("#c6d4de"))
+        doc.line(31,y+18,w-31,y+18)
         if secao == SECAO_PARECER:
             for (estilo, linha), espaco in zip(quadros_pagina, avancos_parecer(quadros_pagina)):
                 y -= espaco
@@ -827,7 +817,8 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             9,
             "#405970",
         )
-        texto(w - 31, 18, "VS Santana Contabilidade LTDA", 9, verde, True, True)
+        texto(w - 105, 18, "VS Santana Contabilidade LTDA", 9, verde, True, True)
+        texto(w - 31, 18, f"{i+1} de {len(folhas)}", 10, azul, True, True)
         doc.showPage()
     doc.save()
     return out.getvalue()
