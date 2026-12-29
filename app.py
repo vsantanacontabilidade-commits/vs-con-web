@@ -137,7 +137,7 @@ def conjuntos(p, aberto=False):
         substituir = False
         if tipo != "rcl":
             st.caption(
-                "Para filtrar por fonte, inclua as colunas fonte_recurso e/ou fonte_stn com os códigos em cada linha."
+                "Para filtrar por fonte, informe o código local na coluna fonte_recurso (01, 02, 05 etc.)."
             )
             if arq is not None:
                 substituir = st.checkbox(
@@ -698,13 +698,10 @@ def entrada_execucao(p, ctx):
             ent = st.text_input(
                 "Código da entidade • obrigatório exceto no consolidado", max_chars=10
             ).strip()
-            a, b = st.columns(2)
-            recurso = a.text_input(
-                "Fonte de recurso", placeholder="Código opcional", max_chars=18
+            recurso = st.text_input(
+                "Fonte de recurso", placeholder="Ex. 01, 02 ou 05", max_chars=2
             ).strip()
-            stn = b.text_input(
-                "Fonte STN", placeholder="Código opcional", max_chars=18
-            ).strip()
+            stn = ""
             campos = [
                 st.text_input(c + " (R$)", placeholder="1.234,56", max_chars=26)
                 for c in audesp.CAMPOS
@@ -892,7 +889,7 @@ def fontes(p, ctx):
 
 def filtrar_fonte(p, k, modo=None):
     modo = modo or st.selectbox(
-        "Filtrar por", ["Todas as fontes", *fr.CAMPOS], key="criterio_fonte"
+        "Filtrar por", ["Todas as fontes", "Fonte de recurso"], key="criterio_fonte"
     )
     if modo not in fr.CAMPOS:
         return p
@@ -900,13 +897,6 @@ def filtrar_fonte(p, k, modo=None):
     if set(temas).intersection({"prec", "pdes"}):
         temas = (*temas, "rec", "des")
     fontes = {}
-    msc = (
-        matriz.recorte(p, p["fim"])
-        if modo == "Fonte STN" and p.get("inicio") == 1
-        else None
-    )
-    if msc is not None:
-        fontes.update({x: x for x in msc.fonte.unique() if x})
     for tema, tipo in (("rec", "receitas"), ("des", "despesas")):
         if tema not in temas:
             continue
@@ -920,7 +910,7 @@ def filtrar_fonte(p, k, modo=None):
             for valor in tabela[modo].unique():
                 if valor:
                     fontes[valor] = valor
-        if not codigos.ne("").any() and tabela is None and msc is None:
+        if not codigos.ne("").any() and tabela is None:
             st.warning(
                 f"Sem {modo.lower()} identificada nas {tipo}. Importe os movimentos com a coluna {campo} ou use Digitar saldos."
             )
@@ -935,11 +925,12 @@ def filtrar_fonte(p, k, modo=None):
         for valor in tabela[modo].unique():
             if valor:
                 fontes[valor] = valor
+    fontes = {k:v for k,v in fontes.items() if len(str(k)) == 2 and str(k).isdigit()}
     if not fontes:
         st.info("Nenhum código disponível para o filtro selecionado.")
         return None
     codigo = st.selectbox(
-        "Código da fonte" if modo == "Fonte de recurso" else "Código STN",
+        "Código da fonte de recurso",
         sorted(fontes),
         format_func=lambda v: (
             fontes[v] if fontes[v].startswith(v) else f"{v} • {fontes[v]}"
@@ -1101,7 +1092,7 @@ def visualizar(p, k, poder="E"):
         fontes = p.get("locais", {})
         if k == "aud" and not fontes:
             st.info(
-                "Em Relatórios, escolha Importar ou digitar dados e informe os saldos."
+                "Em Relatórios, escolha Digitar saldos e informe os saldos."
             )
             return
         opcoes = ([] if k == "aud" else ["Siconfi • RREO"]) + list(fontes)
@@ -1482,29 +1473,21 @@ def main():
         st.subheader(area)
         auth.senha(user)
         return
-    origens = [
-        "Consultas oficiais",
-        "Importar ou digitar dados",
-        "Transparência SP",
-    ]
-    st.title("Relatórios", anchor=False)
+    st.title("Consultas oficiais", anchor=False)
     filtros = st.container(border=True, key="filtros")
     origem_col, formato_col = filtros.columns([1.45, 1])
-    origem = origem_col.radio(
-        "Origem dos dados",
-        origens,
-        index=(
-            origens.index(ss.origem_ativa) if ss.get("origem_ativa") in origens else 0
-        ),
-        horizontal=True,
+    escolha = origem_col.selectbox(
+        "Como obter os dados",
+        ["TCE-SP e Siconfi", "Transparência SP", "XML AUDESP",
+         "CSV, Excel, JSON ou ZIP", "Digitar saldos"],
+        key="via_consulta_vs",
     )
+    if escolha in ("TCE-SP e Siconfi", "Transparência SP"):
+        origem = "Consultas oficiais" if escolha == "TCE-SP e Siconfi" else escolha
+        metodo = None
+    else:
+        origem, metodo = "Importar ou digitar dados", escolha
     ss.origem_ativa = origem
-    metodo = None
-    if origem == "Importar ou digitar dados":
-        metodo = formato_col.selectbox(
-            "Como deseja informar os dados?",
-            ["CSV, Excel, JSON ou ZIP", "XML AUDESP", "Digitar saldos"],
-        )
     arquivos = metodo == "CSV, Excel, JSON ou ZIP"
     independente = metodo is not None and not arquivos
     if origem == "Transparência SP":
@@ -1590,7 +1573,7 @@ def main():
         if any(x.get("fontes") for x in p["locais"].values()):
             modo = st.selectbox(
                 "Filtrar por",
-                ["Todos os lançamentos", *fr.CAMPOS],
+                ["Todos os lançamentos", "Fonte de recurso"],
                 key="criterio_local",
             )
             if modo in fr.CAMPOS:
@@ -1635,7 +1618,7 @@ def main():
         )
         criterio = fonte_col.selectbox(
             "Fonte de recurso",
-            ["Todas as fontes", *fr.CAMPOS],
+            ["Todas as fontes", "Fonte de recurso"],
             key="fonte_gerencial",
             format_func=lambda x: (
                 "Por código da fonte de recurso" if x == "Fonte de recurso" else x
@@ -1653,7 +1636,7 @@ def main():
     k = ("rec", "des") if curto else selecionar_relatorio(False)
     if grupo != "Consolidado" and k in ("rec", "des"):
         st.caption(
-            "Para importar movimentos, use Importar ou digitar dados. A execução isolada não recebe valores do consolidado."
+            "Para importar movimentos, escolha CSV, Excel, JSON ou ZIP. A execução isolada não recebe valores do consolidado."
         )
     if (
         grupo != "Consolidado"
