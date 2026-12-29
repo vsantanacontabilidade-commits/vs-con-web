@@ -1011,10 +1011,9 @@ def resumo_orgao(p):
             paginas[0].append(("Pessoal do Legislativo • todas as fontes", limites[1],
                                [r for r in limites[2] if r[0] == "Pessoal • Legislativo"], ref))
     if not paginas:
-        st.info(
-            "Sem valores para esta combinação. Confira a cobertura e os arquivos importados."
-        )
-        return
+        st.info("Sem execução para este recorte. Confira os movimentos do órgão e da fonte.")
+        paginas=[[("Execução do período",["Abrangência","Situação"],
+                   [[p.get("orgao") or perfil,"Sem movimentos identificados"]],"")]]
     titulos = ["Análise do recorte", "Referência municipal"][: len(paginas)]
     if perfil in ("Consolidado", "Prefeitura", "Câmara"):
         v = gerencial.controles.entrada(p["mun_nome"], p["ano"], p["fim"])
@@ -1056,9 +1055,18 @@ def resumo_orgao(p):
         titulos.append("Fontes e classificações")
     matriz.complementar(p, pd.DataFrame(), paginas, titulos)
     caixas=None
-    if perfil=="Prefeitura" and p["inicio"]==1 and not p.get("filtro_fonte"):
+    if p["inicio"]!=1:
+        import liquidez
+        with st.popover("Saldos para a projeção financeira"):
+            st.caption("Para a liquidez, informe os saldos na data final e a execução acumulada desde janeiro.")
+            caixas=liquidez.entrada_orgao(p,perfil)
+    elif perfil=="Prefeitura" and not p.get("filtro_fonte"):
         with st.popover("Saldos para a projeção financeira"):
             caixas=gerencial.fechamento.caixa(p,prefeitura=True)
+    else:
+        import liquidez
+        with st.popover("Saldos para a projeção financeira"):
+            caixas=liquidez.entrada_orgao(p,perfil)
     consultoria.incluir(p, paginas, titulos, caixas=caixas)
     gerencial.emitir(p["mun_nome"], p["ibge"], p["ano"], b, paginas, titulos, p)
 
