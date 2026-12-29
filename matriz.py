@@ -168,7 +168,7 @@ def acompanhar(chave):
         except Exception:
             st.session_state[chave] = {}
         st.rerun()
-    st.caption("Conferindo fontes, funções e competências na matriz do Siconfi…")
+    st.caption("Conferindo funções e competências na matriz do Siconfi…")
 
 
 def carregar(p):
@@ -236,8 +236,6 @@ def quadros(p):
         return []
     saida = []
     for k, campo, titulo in [
-        ("rec", "fonte", "Receitas por fonte STN"),
-        ("des", "fonte", "Despesas por fonte STN"),
         ("des", "funcao", "Despesas por função"),
     ]:
         tab = b[b.grupo.eq(k)]
@@ -265,7 +263,7 @@ def quadros(p):
                 rotulo = cod + " • " + FUNCOES.get(int(cod), "Outras")
             linhas.append([rotulo, *valores(r)])
         linhas.append(["Total", *valores(base.sum())])
-        nota = "Siconfi • MSC orçamentária acumulada. Classes 5 e 6. Fontes STN sem conversão para os códigos locais do AUDESP. Não somar estes quadros entre si."
+        nota = "Siconfi • MSC orçamentária acumulada. Classes 5 e 6. Classificação por função."
         if inic is None or inic.empty:
             nota += " Orçamento inicial indisponível."
         nota += " " + db.aviso(a, b)
@@ -413,16 +411,6 @@ def complementar(p, d, paginas, titulos):
                 conferir,
                 "As parcelas detalham a diferença nos pagamentos. Não as some ao total. A indicação de reserva do RPPS identifica coincidência de valores na MSC e no RREO. Confira o escopo antes de concluir.",
             ))
-        if any(q[0] == "Despesas por fonte STN" for q in visoes):
-            for pagina in paginas:
-                pagina[:] = [
-                    q
-                    for q in pagina
-                    if not (
-                        q[0] == "Despesas por fonte"
-                        and q[2][0][0] == "Sem fonte identificada"
-                    )
-                ]
         if paginas and any(
             q[0].startswith("Receitas identificadas") for q in paginas[0]
         ):
@@ -437,8 +425,4 @@ def complementar(p, d, paginas, titulos):
             visoes = [q for q in visoes if q[0] != "Despesas por função"]
         if visoes:
             paginas.append(visoes)
-            titulos.append(
-                "Fontes STN e funções"
-                if any(q[0] == "Despesas por função" for q in visoes)
-                else "Fontes STN"
-            )
+            titulos.append("Conferência da execução")
