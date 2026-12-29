@@ -74,7 +74,7 @@ def organizar(blocos,ano,mes,chave):
     saida={}
     proj=get("Projeções para")
     cen=[r for r in proj[2] if r[0].startswith("Projeção da receita")]
-    gastos=[r for r in proj[2] if r[0].startswith(("D1 ","D2 "))]
+    gastos=[r for r in proj[2] if r[0].startswith(("Dotação atualizada proporcional","Média mensal dos empenhos"))]
     compar=get("Excesso ou frustração")
     resultado=get("Resultados da Execução")
     linhas=[]
@@ -85,7 +85,7 @@ def organizar(blocos,ano,mes,chave):
     if "brutas" in rec[1][3] and len(rec[1][1]) == 5 and mes==12:
         rec[1]=(*rec[1][:3],"Valores brutos antes das deduções do Fundeb.")
     prev=None
-    t,c,rows,n=rec[2]
+    t,c,rows,n=rec[-1]
     if rows and len(c)==5 and rows[-1][0].startswith("Total"):
         prev=valor(rows[-1][2])
         real=valor(rows[-1][3])
@@ -97,7 +97,7 @@ def organizar(blocos,ano,mes,chave):
             add("Execução e cenários",texto)
         else:
             texto="Sem base para comparar a arrecadação com a previsão do período."
-        rec[2]=(t,c,rows,texto)
+        rec[-1]=(t,c,rows,texto)
     if cen:
         r=cen[0]
         diferenca=saldo(valor(r[1]),prev)
@@ -121,7 +121,7 @@ def organizar(blocos,ano,mes,chave):
         nota=f"Saldo da dotação após os empenhos do período • R$ {fmt(margem)}. " if margem is not None else ""
         des.insert(1,("Projeção da despesa",["Método","Dotação atualizada","Empenhado","A empenhar","Até 31/12","Receita − despesa"],
                    [[r[0],dotacao,r[2],r[3],r[1],fmt(x)] for r,x in zip(gastos,saldos)],
-                   nota+"D1 usa a dotação mensal. D2 usa a média dos empenhos."))
+                   nota.strip()))
     saida["Despesas"]=des
     grupo=[fontes(q) for q in blocos.get("Despesas por fonte",[]) if q[2] and q[2][0][0]!="Sem abertura"]
     rp=get("Restos a pagar do Executivo")

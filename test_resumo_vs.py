@@ -10,6 +10,8 @@ class TestResumo(unittest.TestCase):
         self.assertIn("Novembro e dezembro de 2025",q[3])
         self.assertEqual([r[1] for r in q[2][3:]],["-22.659.041,01","-17.276.974,58"])
         self.assertNotIn("R2",str(q))
+        self.assertEqual([r[0] for r in q[2][1:3]],["Dotação atualizada proporcional","Média mensal dos empenhos"])
+        self.assertNotRegex(str(q),r"\bD[12]\b")
 
     def test_ausencia_e_encerramento(self):
         from fechamento import projecoes
@@ -65,6 +67,9 @@ class TestFonte01(unittest.TestCase):
         q=impostos_fonte01(p,docs)
         self.assertEqual(q[2][0][-2:],["31,35","101,35"])
         self.assertEqual(q[2][-1][-2:],["188,10","608,10"])
-        self.assertIn("8,10",q[3])
+        from roteiro_vs import projecao_fonte01
+        self.assertEqual(q[3],"")
+        self.assertEqual(projecao_fonte01(q)[2][0],["Projeção da Fonte 01","420,00","188,10","608,10","Excesso 8,10"])
+        self.assertIsNone(projecao_fonte01(impostos_fonte01(dict(p,fim=12),docs)))
         p["fim"]=12
         self.assertEqual(len(impostos_fonte01(p,docs)[1]),5)

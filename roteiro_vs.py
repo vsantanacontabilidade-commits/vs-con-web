@@ -525,13 +525,28 @@ def impostos_fonte01(p, doc):
     titulo = "Impostos e transferências • Prefeitura, Fonte 01"
     t,c,rows,_ = tabela(titulo,["Receita",*campos],valores,nota)
     if projetar:
-        delta = sum(v[-1]-v[2] for v in valores.values())
-        situacao = "Excesso" if delta>0 else "Frustração" if delta<0 else "Diferença"
-        nota = (f"Antes das deduções do Fundeb. Base de {mes+1:02d} a 12/{ano-1} corrigida em {an.fmt(taxa)}%. "
-                f"{situacao} projetad{'o' if delta>0 else 'a'} de R$ {an.fmt(abs(delta))} frente à previsão.")
+        nota = ""
     elif mes<12:
         nota += f" Para projetar, informe a taxa e o balancete de dezembro de {ano-1} da Fonte 01."
     return t,c,rows,nota
+
+
+def projecao_fonte01(quadro):
+    """Lê a mesma linha de totais exibida no detalhamento por rubrica."""
+    if len(quadro[1]) != 7:
+        return None
+    from resumo_vs import valor, fmt, leitura, saldo
+    _, _, _, prevista, realizada, futura, anual = quadro[2][-1]
+    delta = saldo(valor(anual), valor(prevista))
+    desvio = leitura(delta)
+    if delta is not None:
+        desvio += " " + fmt(abs(delta))
+    return (
+        "Fonte 01 até 31/12",
+        ["Indicador", "Arrecadado", "A arrecadar", "Até 31/12", "Desvio da previsão"],
+        [["Projeção da Fonte 01", realizada, futura, anual, desvio]],
+        "",
+    )
 
 
 def organizar(p, pares, d, ant, prev, doc):
@@ -625,6 +640,9 @@ def organizar(p, pares, d, ant, prev, doc):
     ] + [q for q in qs if q[0].startswith("Restos a pagar do Executivo")]
     if doc.get(("Receitas", "prefeitura")) and "Receitas" in blocos:
         blocos["Receitas"][1] = impostos_fonte01(p,doc)
+        projecao = projecao_fonte01(blocos["Receitas"][1])
+        if projecao:
+            blocos["Receitas"].insert(2, projecao)
     if doc.get(("Despesas", "prefeitura")):
         dados = []
         for i, a in enumerate(anos):

@@ -129,11 +129,11 @@ def projecoes(
     if empenhado is not None:
         despesas = cenarios_despesa(mes, dotacao, empenhado, receita)
         if aberto:
-            notas.append(f"D1 • Dotação ÷ 12 × {12-mes}. D2 • Empenhado ÷ {mes} × {12-mes}.")
+            notas.append(f"Dotação atualizada proporcional • dotação ÷ 12 × {12-mes}. Média mensal dos empenhos • empenhado ÷ {mes} × {12-mes}.")
         else:
             despesas = despesas[:1]
         for d, (_, novos, total, _) in enumerate(despesas, 1):
-            nome = ("D1 • Dotação atualizada proporcional" if d == 1 else "D2 • Média mensal dos empenhos") if aberto else "Empenhos"
+            nome = ("Dotação atualizada proporcional" if d == 1 else "Média mensal dos empenhos") if aberto else "Empenhos"
             delta = f.calc(total, dotacao)
             leitura = "Na dotação" if delta == 0 else situacao(delta, "Acima da dotação", "Abaixo da dotação")
             linhas.append([nome, fmt(total), fmt(empenhado), fmt(novos), leitura])
