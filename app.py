@@ -1064,7 +1064,11 @@ def resumo_orgao(p):
         paginas.append(complementos)
         titulos.append("Fontes e classificações")
     matriz.complementar(p, pd.DataFrame(), paginas, titulos)
-    consultoria.incluir(p, paginas, titulos)
+    caixas=None
+    if perfil=="Prefeitura" and p["inicio"]==1 and not p.get("filtro_fonte"):
+        with st.popover("Saldos para a projeção financeira"):
+            caixas=gerencial.fechamento.caixa(p,prefeitura=True)
+    consultoria.incluir(p, paginas, titulos, caixas=caixas)
     gerencial.emitir(p["mun_nome"], p["ibge"], p["ano"], b, paginas, titulos, p)
 
 

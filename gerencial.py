@@ -656,7 +656,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 bloco = rows[n : n + tamanho]
                 custo = (
                     34
-                    + (11.4 if compacto and secao in ("Receitas","Despesas","Despesas por fonte e restos a pagar") else 13 if secao in ("Receitas","Despesas") else 15) * (1 + len(bloco))
+                    + (13 if secao.startswith("Resultado financeiro") else 11.4 if compacto and secao in ("Receitas","Despesas","Despesas por fonte e restos a pagar") else 13 if secao in ("Receitas","Despesas") else 15) * (1 + len(bloco))
                     + 12 * len(simpleSplit(nota, "Helvetica", 10, w - 64))
                 )
                 if atual and custo > livre:
@@ -757,6 +757,8 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 larguras[-1] = 1.45
             if titulo.startswith("Movimentos mensais") and len(cols) in (4,6):
                 larguras = [0.65,1,1,1] if len(cols)==4 else [0.55,1,1.1]*2
+            if cols[-1]=="Tesouro • 01 + 91":
+                larguras=[2.3,1,1]
             if titulo=="Projeção da despesa" and len(cols)==6:
                 larguras = [1.86,1.15,1,1,1,1.15]
             if titulo=="Receita até 31/12" and cols[0]=="Indicador":
@@ -797,7 +799,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                             )
                             else azul
                         ),
-                        not j or row[0].startswith(("Total", "Resultado •")),
+                        not j or row[0].startswith(("Total", "Resultado •", "(=)")),
                         right,
                         t * passo - 16,
                     )
@@ -1167,7 +1169,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         key="saida_" + str((ibge, ano, b, titulos)),
     )
     if selecao == "Relatório resumido":
-        iniciais = ("Receitas", "Despesas", "Despesas por fonte", "Restos a pagar")
+        iniciais = ("Receitas", "Despesas", "Despesas por fonte", "Restos a pagar", "Resultado financeiro")
         exportar = {k:opcoes[k] for k in iniciais if k in opcoes}
         resumo = [q for q in an.sintese(paginas)
                   if not q[0].startswith("Divergências entre MSC")]
@@ -1495,7 +1497,6 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
             memoria,
             paginas[0].pop(2),
             paginas[4].pop(1),
-            fechamento.financeiro(visao, d, calculo, (geral, tesouro), caixas),
         ]
     )
     titulos.append("Projeção até 31/12")
@@ -1517,7 +1518,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     titulos.pop(3)
     titulos.insert(0, "Movimentos mensais e receitas identificadas")
     matriz.complementar(visao, d, paginas, titulos)
-    consultoria.incluir(visao, paginas, titulos, d)
+    consultoria.incluir(visao, paginas, titulos, d, caixas)
     emitir(nome, ibge, ano, b, paginas, titulos)
     st.caption(
         "Traço indica dado indisponível. Valores parciais não certificam o fechamento anual."

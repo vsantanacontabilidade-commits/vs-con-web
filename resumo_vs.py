@@ -178,6 +178,8 @@ def organizar(blocos,ano,mes,chave):
         grupo.extend(q for q in blocos.get("Restos a pagar",[]) if any(valor(r[-1]) is not None for r in q[2]))
     if grupo:
         saida["Despesas por fonte e restos a pagar"]=grupo
+    if blocos.get("Resultado financeiro"):
+        saida["Resultado financeiro"]=blocos["Resultado financeiro"]
     ind=[]
     res=[r for r in resultado[2] if "empenhada" in r[0] or "liquidada" in r[0]]
     if res:
@@ -210,6 +212,27 @@ def organizar(blocos,ano,mes,chave):
     from preventiva_vs import margem, conferir as revisar
     testes=revisar(qs,ano)
     conclusao, favor, riscos, conferir, acoes = [], [], [], [], []
+    for titulo,cols,rows,_ in blocos.get("Resultado financeiro",[]):
+        if not titulo.startswith("Liquidez"):
+            continue
+        for col_idx,col in enumerate(cols[1:],1):
+            if col=="Memória de cálculo":
+                continue
+            partes=[]
+            for row in rows:
+                if not row[0].startswith("(=)"):
+                    continue
+                v=valor(row[col_idx])
+                if v is None:
+                    partes=["sem apuração completa"]
+                    break
+                met=row[0].split(" • ")[-1]+" " if " • " in row[0] else ""
+                partes.append(met+("com insuficiência de " if v<0 else "com saldo de ")+"R$ "+fmt(abs(v)))
+            if partes:
+                destino=conferir if v is None else riscos if any("insuficiência" in x for x in partes) else conclusao
+                destino.append(titulo+" • "+col+" — "+" e ".join(partes)+".")
+    if blocos.get("Resultado financeiro"):
+        acoes.append("Conciliar o caixa e os compromissos por fonte. Reservar os repasses externos ao saldo de dotação antes de autorizar novos empenhos.")
     diferencas=[]
     inconsistentes=set()
     for item in testes:
@@ -320,7 +343,7 @@ def organizar(blocos,ano,mes,chave):
         if "Pendência informada em " in aviso or "Situação a verificar." in aviso:
             conferir.append(aviso)
     if any("Pendência informada em " in a or "Situação a verificar." in a for a in conferir):
-        acoes.append("Verificar a manifestação e a baixa de cada alerta no TCE-SP.")
+        acoes.append("Conferir in loco o teor dos alertas, as respostas e as decisões. A publicação não comprova pendência atual.")
     conclusao.extend(r[1] for r in orig if r[0]=="Conferência local" or "validada no cliente" in r[1].lower())
     from parecer_vs import PERGUNTAS
     linhas=[]

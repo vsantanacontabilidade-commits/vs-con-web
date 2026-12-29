@@ -275,106 +275,32 @@ def quadro(p, atual, ant, dez, cenario, saldos):
     )
 
 
-def caixa(p):
-    dados = []
-    for col, label in zip(st.columns(2), ["Geral", "Fonte 01"]):
-        col.markdown("**" + label + "**")
-        dados.append(
-            [
-                col.number_input(
-                    x + " • " + label,
-                    value=None,
-                    format="%.2f",
-                    key=f"{p['ibge']}_{p['ano']}_{p['fim']}_{label}_{x}",
-                )
-                for x in [
-                    "Disponibilidade financeira",
-                    "Restos a pagar em aberto",
-                    "Obrigações extraorçamentárias",
-                    "Repasses pendentes à Câmara",
-                ]
-            ]
-        )
-    return dados
-
-
-def financeiro(p, d, saldos, totais, caixas):
-    a = f.anexo(d, 1)
-    rec, emp, pago = f.conta(a)
-    liq = f.liquidada(a)
-
-    def completar(x, k):
-        return x if x is not None else saldos.get(k)
-
-    colunas = []
-    for i, (total, caixa) in enumerate(zip(totais, caixas)):
-        perfil = dict(p, filtro_fonte=("Fonte de recurso", "01")) if i else p
-        mov = consultoria.movimentos(perfil)
-        if i:
-            rr, ee, ll, pp = [mov.get(k) for k in consultoria.IND]
-            for k, idxs in [("rec", [3]), ("des", [3, 4, 5])]:
-                tab = an.filtrar(perfil, k)
-                if tab is not None:
-                    vals = [an.soma_cent(tab, orcamento.CAMPOS[k][j]) for j in idxs]
-                    if k == "rec":
-                        rr = vals[0]
-                    else:
-                        ee, ll, pp = vals
-        else:
-            rr, ee, ll, pp = [
-                x if x is not None else mov.get(k)
-                for x, k in zip(
-                    [
-                        completar(rec, "Total - Arrecadada"),
-                        *[
-                            completar(v, k)
-                            for v, k in zip((emp, liq, pago), ap.DESPESAS[2:])
-                        ],
-                    ],
-                    consultoria.IND,
-                )
-            ]
-        disp, rp, extra, rep = caixa
-        pagar = f.calc(ll, pp)
-        liquidar = f.calc(ee, ll)
-        saldo = disp
-        for v in (rp, pagar, liquidar, extra):
-            saldo = f.calc(saldo, v)
-        futuro = f.calc(total, rr)
-        margem = f.calc(ap.soma(saldo, futuro), rep)
-        colunas.append(
-            [
-                disp,
-                rp,
-                pagar,
-                liquidar,
-                extra,
-                saldo,
-                futuro,
-                rep,
-                margem,
-                total,
-                an.anual(ll, p["fim"], 0),
-                f.calc(total, an.anual(ll, p["fim"], 0)),
-            ]
-        )
-    rotulos = [
-        "Disponibilidade financeira",
-        "(-) Restos a pagar",
-        "(-) Liquidado a pagar",
-        "(-) Empenhado a liquidar",
-        "(-) Obrigações extraorçamentárias",
-        "Saldo após compromissos",
-        "(+) Receita restante",
-        "(-) Repasses pendentes à Câmara",
-        "Margem antes de novos empenhos",
-        "Receita anual estimada",
-        "(-) Liquidação pela média mensal",
-        "Receita menos liquidação projetada",
-    ]
-    return (
-        "Projeção financeira • margem até 31/12",
-        ["Composição", "Geral", "Fonte 01 • Tesouro"],
-        [[k, fmt(x), fmt(y)] for k, x, y in zip(rotulos, *colunas)],
-        "A margem considera compromissos já empenhados. Informe caixa, restos, obrigações e repasses pendentes sem duplicar transferências internas. A diferença pela liquidação é orçamentária e não representa saldo bancário.",
-    )
+def caixa(p, prefeitura=False):
+    from liquidez import CAMPOS
+    prefixo=f"liq_{p['ibge']}_{p['ano']}_{p['fim']}_"
+    prefixo+=str(p.get("orgao",""))
+    escopo="Prefeitura" if prefeitura else st.radio("Abrangência do caixa",["Prefeitura","Consolidado"],horizontal=True,key=prefixo+"base")
+    st.caption("Use valores acumulados desde janeiro. Ajuste com sinal negativo para obrigações e positivo para créditos. Exclua valores já contabilizados. No consolidado, elimine transferências internas.")
+    st.caption("Em branco, usamos os estágios identificados no balancete da Prefeitura e os RP gerais do Executivo ou, no consolidado geral, a despesa por natureza e a projeção municipal. Para a Prefeitura, informe a receita futura do próprio órgão.")
+    entradas=[]
+    fontes=[""," • 01 + 91"]
+    st.caption("Some as fontes 01 e 91 no Tesouro. Não some o Tesouro ao geral. Informe somente o repasse financiado pelas duas fontes e a receita líquida das deduções.")
+    for fonte in fontes:
+        st.markdown("**"+escopo+(fonte or " • Todas as fontes")+"**")
+        chave=prefixo+escopo+fonte
+        dados={}
+        cols=st.columns(2)
+        total_rp=st.checkbox("Informar saldo conjunto de RP processados e não processados"+fonte,key=chave+"total_rp")
+        if total_rp:
+            dados["rp"]=st.number_input("Saldo conjunto de RP"+fonte,value=None,format="%.2f",key=chave+"rp")
+        for i,(k,label) in enumerate(CAMPOS.items()):
+            if total_rp and k in ("proc","nproc"):
+                continue
+            if k in ("rep","inc") and escopo=="Consolidado" or k in ("rep","inc","rec") and p["fim"]==12:
+                continue
+            if k=="inc" and not st.checkbox("O saldo inclui repasses à Câmara",key=chave+"inclui"):
+                dados[k]=0
+                continue
+            dados[k]=cols[i%2].number_input(label+fonte,value=None,format="%.2f",key=chave+k)
+        entradas.append((escopo,fonte,dados))
+    return entradas

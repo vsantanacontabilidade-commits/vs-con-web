@@ -214,13 +214,10 @@ def minuta(p,paginas,alertas,parecer,tc):
             else:
                 contra.append(f"{assunto} • {motivo}.")
         acoes.append(acao)
-    for mes,org,proc,inc,sit,doc in tc[2]:
-        if sit=="Pendente":
-            contra.append(f"{org} • {mes} • {proc}, inciso {inc}. Pendência informada em {doc}.")
-            acoes.append("Documentar a providência e conferir a baixa no processo indicado.")
-        elif sit=="A verificar":
-            pend.append(f"{org} • {mes} • {proc}, inciso {inc}. Situação a verificar.")
-            acoes.append("Conferir as manifestações e decisões do TCESP antes de concluir sobre os alertas.")
+    avisos=descrever_alertas(tc[2])
+    pend.extend(avisos)
+    if avisos:
+        acoes.append("Conferir in loco os relatórios de alerta, as respostas e eventuais decisões do Tribunal.")
     if not any(r[4]=='Pendente' for r in tc[2]):
         pend.append("Cobertura parcial do TCESP. Conferir o histórico do órgão e as respostas ao Tribunal.")
     if pend:
@@ -351,3 +348,22 @@ def word(nome, quadros):
     buf=io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+def descrever_alertas(linhas):
+    motivos={
+        "I":"risco de insuficiência de receita para as metas fiscais (art. 9º)",
+        "II":"despesa com pessoal acima de 90% do limite aplicável",
+        "III":"dívida, operações de crédito ou garantias acima de 90% do respectivo limite",
+        "IV":"gastos com inativos e pensionistas acima do limite legal",
+        "V":"risco aos custos ou resultados dos programas ou indícios de irregularidade na gestão orçamentária"
+    }
+    grupos={}
+    for mes,org,proc,inc,sit,doc in linhas:
+        if sit in ("Pendente","A verificar"):
+            grupos.setdefault((org,proc,inc,sit,doc if sit=="Pendente" else ""),[]).append(mes)
+    saida=[]
+    for (org,proc,inc,sit,doc),meses in grupos.items():
+        assunto=motivos.get(inc,"consultar o teor do apontamento")
+        situacao="Pendência informada em "+doc+"." if doc else "Situação a verificar."
+        saida.append(f"Alerta TCE-SP • {org}, processo {proc}, {', '.join(meses)}. Inciso {inc} do art. 59, § 1º, da LRF — {assunto}. {situacao}")
+    return saida

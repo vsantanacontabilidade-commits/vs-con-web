@@ -88,15 +88,15 @@ def conferir(qs, ano):
             des,rec=taxas.get("Empenhada"),taxas.get("Receita arrecadada")
             if None not in (des,rec) and des>rec:
                 anotar(t,"Ritmo da execução",f"A variação dos empenhos supera a da arrecadação em {fmt(des-rec)} pontos percentuais.")
-        if t.startswith("Projeção financeira"):
+        if t.startswith(("Projeção financeira","Liquidez projetada")):
             for r in rs:
-                if r[0]=="Margem antes de novos empenhos":
+                if r[0].startswith(("Margem antes de novos empenhos","(=) Liquidez projetada")):
                     for col,v in zip(c[1:],r[1:]):
                         x=valor(v)
                         if x is None:
-                            anotar(t,col,"Faltam dados de caixa ou compromissos.","Incompleta")
+                            anotar(t,col+(" • "+r[0].split(" • ")[-1] if " • " in r[0] else ""),"Faltam dados de caixa ou compromissos.","Incompleta")
                         elif x<0:
-                            anotar(t,col,"Insuficiência financeira projetada de R$ "+fmt(-x)+".")
+                            anotar(t,col+(" • "+r[0].split(" • ")[-1] if " • " in r[0] else ""),"Insuficiência financeira projetada de R$ "+fmt(-x)+".")
     for (exercicio,fonte),v in restos.items():
         anterior=restos.get((str(ano-1),fonte))
         if exercicio==str(ano) and anterior is not None:
@@ -126,7 +126,7 @@ def orientar_recorte(texto,itens):
         t,k,v=(item[chave] for chave in ("Quadro","Verificação","Resultado"))
         if t.startswith("Comparativo"):
             acoes.append(v+" Rever o ritmo das contratações frente aos recursos previstos.")
-        elif t.startswith("Projeção financeira"):
+        elif t.startswith(("Projeção financeira","Liquidez projetada")):
             acoes.append(k+" — "+v+" Revisar o cronograma de desembolsos.")
         elif t=="Restos a pagar por fonte":
             acoes.append("Fonte "+k+" — "+v+". Conferir o caixa destinado aos restos a pagar.")

@@ -416,7 +416,7 @@ def avaliar(paginas, comparativo, periodo):
     return alertas, parecer
 
 
-def incluir(p, paginas, titulos, d=None):
+def incluir(p, paginas, titulos, d=None, caixas=None):
     comp = comparativo(p, d)
     periodo = f"{p['mun_nome']} • {p['inicio']:02d} a {p['fim']:02d}/{p['ano']}"
     if p.get("orgao"):
@@ -432,6 +432,11 @@ def incluir(p, paginas, titulos, d=None):
     import roteiro_vs
     roteiro_vs.aplicar(p,paginas,titulos,d)
     conferidos.update(verificacao.montar(p,paginas,titulos))
+    if caixas and p["inicio"]==1:
+        import liquidez
+        pos=titulos.index("Restos a pagar")+1 if "Restos a pagar" in titulos else len(titulos)
+        paginas.insert(pos,liquidez.montar(p,paginas,caixas))
+        titulos.insert(pos,"Resultado financeiro")
     texto = parecer_vs.minuta(p, paginas, alertas, parecer, tc)
     verificacao.finalizar(paginas,conferidos,texto)
     import preventiva_vs, resumo_vs
