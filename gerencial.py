@@ -543,7 +543,8 @@ def paginas_parecer(quadro, largura):
     def cabe(itens):
         return len(itens) <= 27 and sum(avancos_parecer(itens)) <= 456
 
-    for tema, texto in linhas:
+    from parecer_vs import paragrafos
+    for tema, texto in paragrafos(linhas):
         if tema == "Responsável":
             continue
         if tema == "Emissão":
@@ -562,7 +563,10 @@ def paginas_parecer(quadro, largura):
             continue
         titulo = "Objeto da análise" if tema == "Assunto" else tema
         bloco = [] if tema == "Base" or tema == anterior else [("titulo", titulo)]
-        bloco += [("texto", s) for s in simpleSplit(texto, "Helvetica", 11, largura)]
+        partes = simpleSplit(texto.replace("R$ ", "R$~"), "Helvetica", 11, largura)
+        for j, parte in enumerate(partes):
+            estilo = "justificado" if j+1<len(partes) else "texto"
+            bloco.append((estilo, parte.replace("R$~", "R$ ")))
         if pagina and (not cabe(pagina+bloco) or
                        (tema == "Situações desfavoráveis" and tema != anterior
                         and len(pagina) >= 17)):
@@ -698,6 +702,18 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                     doc.setFillColor(HexColor(azul))
                     doc.drawCentredString(w/2, y, linha)
                     continue
+                if estilo=="justificado" and " " in linha:
+                    livre=w-64-doc.stringWidth(linha,"Helvetica",11)
+                    if 0 <= livre <= 5*linha.count(" "):
+                        doc.saveState()
+                        corpo=doc.beginText(32,y)
+                        corpo.setFont("Helvetica",11)
+                        corpo.setFillColor(HexColor(azul))
+                        corpo.setWordSpace(livre/linha.count(" "))
+                        corpo.textOut(linha)
+                        doc.drawText(corpo)
+                        doc.restoreState()
+                        continue
                 destaque = estilo in ("titulo", "assinatura")
                 tamanho = {"titulo": 12, "nota": 10}.get(estilo, 11)
                 texto(32, y, linha, tamanho, verde if destaque else azul, destaque, largura=w-64)
@@ -1234,7 +1250,9 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                 st.divider()
                 st.subheader(secao)
                 anterior = None
-                for tema, valor in pagina[0][2]:
+                from html import escape
+                from parecer_vs import paragrafos
+                for tema, valor in paragrafos(pagina[0][2]):
                     if tema != anterior and tema not in ("Base", "Emissão", "Responsável"):
                         if anterior is not None:
                             st.space("medium")
@@ -1243,7 +1261,11 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                         st.space("large")
                     if tema == "Responsável":
                         st.space(132)
-                    st.write(valor)
+                    if tema in ("Emissão","Responsável"):
+                        st.write(valor)
+                    else:
+                        corpo=escape(valor).replace("R$ ", "R$&nbsp;")
+                        st.markdown(f'<p style="text-align:justify;line-height:1.5">{corpo}</p>',unsafe_allow_html=True)
                     anterior = tema
                 continue
             with st.expander(secao, expanded=i == 0 or secao == "Metodologia"):

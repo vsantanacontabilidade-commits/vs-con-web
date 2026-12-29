@@ -266,6 +266,19 @@ def minuta(p,paginas,alertas,parecer,tc):
     return "Minuta para revisão do contador • Parecer técnico",["Tema","Análise"],linhas,""
 
 
+def paragrafos(linhas):
+    """Reúne as frases do mesmo assunto sem alterar o conteúdo dos achados."""
+    blocos=[]
+    for tema, valor in linhas:
+        if (blocos and tema==blocos[-1][0] and tema in
+            ("Conclusão da VS","Situações desfavoráveis e riscos","A conferir","Recomendações")
+            and len(blocos[-1][1])+len(valor)<405):
+            blocos[-1][1]+=" "+valor
+        else:
+            blocos.append([tema,valor])
+    return blocos
+
+
 def word(nome, quadros):
     """Versão editável na sequência do parecer fornecido pela VS."""
     from docx import Document
@@ -280,10 +293,14 @@ def word(nome, quadros):
     normal_style.font.size=Pt(12)
     normal_style.paragraph_format.space_after=Pt(2)
     sec.footer.paragraphs[0].text="VS Con    •    Minuta para revisão contábil"
-    def par(texto,alinha=0,destaque=False):
+    def par(texto,alinha=3,destaque=False):
         p=doc.add_paragraph()
         p.alignment=alinha
         p.paragraph_format.keep_together=True
+        if alinha==3:
+            texto=texto.replace("R$ ","R$\u00a0")
+            p.paragraph_format.line_spacing=1.15
+            p.paragraph_format.space_after=Pt(4)
         r=p.add_run(texto)
         if destaque:
             r.bold=True
@@ -292,7 +309,7 @@ def word(nome, quadros):
     par("PARECER TÉCNICO",1,True)
     par(nome,1,True)
     anterior=None
-    for tema,valor in quadros[0][2]:
+    for tema,valor in paragrafos(quadros[0][2]):
         if tema=="Assunto":
             par("Assunto • Acompanhamento da execução orçamentária e fiscal",0,True)
             par(valor)
