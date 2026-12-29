@@ -185,16 +185,20 @@ def minuta(p,paginas,alertas,parecer,tc):
                 elif titulo.startswith(("Resultados da Execução","Saldos do recorte")) and r[3]=="Superávit":
                     favor.append(f"{r[0]} = R$ {r[2]}.")
                 elif titulo.startswith("Duodécimos •") and r[0]=="Acumulado" and r[4]!="—":
-                    contexto.append(f"Repasses à Câmara no ano até {MESES[p['fim']-1]}, todas as fontes, R$ {r[4]}.")
+                    contexto.append(f"Até {MESES[p['fim']-1]}, os repasses à Câmara somaram R$ {r[4]} em todas as fontes.")
                 elif titulo.startswith("Projeções para") and r[0].startswith(("Projeção da receita","Uso integral da dotação","Média mensal dos empenhos")) and r[1]!="—":
-                    contexto.append(f"{r[0]} até dezembro, R$ {r[1]}.")
+                    contexto.append({"Uso integral da dotação":"Com o uso integral da dotação, a despesa chegaria a", "Média mensal dos empenhos":"Pela média dos empenhos, a despesa chegaria a", "Projeção da receita":"A receita projetada até dezembro é de"}.get(r[0],r[0]+" até dezembro,")+f" R$ {r[1]}.")
                 elif titulo.startswith("Projeções para") and r[0].startswith("Resultado") and r[-1]=="Superávit":
                     favor.append(f"{r[0]} • superávit projetado de R$ {r[1]}.")
                 elif titulo.startswith("Resultados da Execução") and r[0].startswith("Receita arrecadada -") and r[2]!="—":
                     if not r[2].startswith("-"):
                         contexto.append(f"{r[0]} = R$ {r[2]}.")
             if cols[0]=="Execução":
-                contexto.extend(f"{r[0]} no recorte, R$ {r[3]}." for r in rows if r[3]!="—")
+                verbos={"Empenhada":"empenhou","Liquidada":"liquidou","Paga":"pagou"}
+                itens=[verbos[r[0]]+" R$ "+r[3] for r in rows if r[0] in verbos and r[3]!="—"]
+                if itens:
+                    contexto.append("O órgão "+(", ".join(itens[:-1])+" e " if len(itens)>1 else "")+itens[-1]+".")
+                contexto.extend(f"{r[0]} no período, R$ {r[3]}." for r in rows if r[0] not in verbos and r[3]!="—")
                 if "incomplet" in nota or "Sem projeção" in nota:
                     pend.append("Conferir a cobertura da execução antes de extrapolar os saldos.")
     for tema, frase in parecer[2]:
@@ -274,6 +278,68 @@ def minuta(p,paginas,alertas,parecer,tc):
 PERGUNTAS = ("Como está a administração?", "Onde estão os riscos?", "O que precisa ser feito?")
 
 
+def _redacao(linhas):
+    """Formata somente os parágrafos do parecer, sem modificar os quadros."""
+    def unir(itens):
+        return ", ".join(itens[:-1])+" e "+itens[-1] if len(itens)>1 else itens[0]
+    etapas={"Empenhada":"empenhos","Liquidada":"liquidações","Paga":"pagamentos"}
+    variacoes=[]
+    faltas={}
+    saida=[]
+    for tema,txt in linhas:
+        if tema=="Assunto" and " • " in txt:
+            partes=txt.split(" • ")
+            if len(partes)>=3:
+                periodo=partes[2]
+                m=re.fullmatch(r"(\d\d) a (\d\d)/(\d{4})",periodo)
+                if m and all(1<=int(x)<=12 for x in m.groups()[:2]):
+                    a,b,y=m.groups()
+                    periodo=(MESES[int(a)-1]+" a " if a!=b else "")+MESES[int(b)-1]+" de "+y
+                local=partes[1]
+                if len(partes)>3:
+                    local=partes[3]
+                    if partes[1].casefold() not in local.casefold():
+                        local+=" ("+partes[1]+")"
+                if local.casefold()==("Câmara Municipal de "+partes[1]).casefold():
+                    local="a Câmara Municipal de "+partes[1]
+                txt="Este parecer abrange "+local+", no período de "+periodo
+                if len(partes)>4:
+                    txt+=", "+", ".join(partes[4:])
+                txt+="."
+        m=re.fullmatch(r"(Empenhada|Liquidada|Paga) • Variação nominal de R\$ (-?[\d.,]+) sobre o mesmo período anterior\.",txt)
+        if m:
+            etapa,v=m.groups()
+            if not variacoes:
+                pos=len(saida)
+            variacoes.append((etapa,v))
+            continue
+        m=re.fullmatch(r"(Despesas|Restos a pagar) por fonte • (\d{4})(?: • Prefeitura)?\. Falta a (?:classificação da despesa|discriminação dos saldos e movimentos)\.",txt)
+        if m:
+            faltas.setdefault(m[1]+(" da Prefeitura" if " • Prefeitura" in txt else ""),[]).append(m[2])
+            continue
+        if txt.startswith("Sem ocorrência desfavorável") or txt=="As verificações concluídas não apontaram riscos nos itens analisados.":
+            if any(t=="A conferir" for t,_ in linhas):
+                continue
+        txt=txt.replace("Pessoal • Legislativo em ", "A despesa com pessoal do Legislativo atingiu ")
+        txt=txt.replace("Pessoal • Executivo em ", "A despesa com pessoal do Executivo atingiu ")
+        txt=txt.replace("Cobertura parcial do TCESP. Conferir o histórico do órgão e as respostas ao Tribunal.", "A consulta ao TCE-SP foi parcial. É preciso conferir o histórico do órgão e as respostas ao Tribunal.")
+        txt=re.sub(r"\s*•\s*", ", ",txt).replace(".. ", ". ")
+        saida.append([tema,txt])
+    if variacoes:
+        partes=[]
+        for etapa,v in variacoes:
+            verbo="caíram" if v.startswith("-") else "cresceram"
+            artigo="as" if etapa=="Liquidada" else "os"
+            acao="permaneceram estáveis" if v=="0,00" else verbo+" R$ "+v.lstrip("-")
+            partes.append(artigo+" "+etapas[etapa]+" "+acao)
+        saida.insert(pos,["Execução e cenários","Em relação ao mesmo período do ano anterior, "+unir(partes)+"."])
+    if faltas:
+        itens=[("as despesas" if k.startswith("Despesas") else "os saldos e movimentos de restos a pagar")+(" da Prefeitura" if "Prefeitura" in k else "")+" de "+unir(list(dict.fromkeys(anos))) for k,anos in faltas.items()]
+        pos=next((i for i,(t,_) in enumerate(saida) if t in ("Recomendações","Emissão","Responsável")),len(saida))
+        saida.insert(pos,["A conferir","Falta discriminar por fonte "+unir(itens)+"."])
+    return saida
+
+
 def paragrafos(linhas):
     """Reúne as frases do mesmo assunto sem alterar o conteúdo dos achados."""
     blocos=[]
@@ -283,7 +349,7 @@ def paragrafos(linhas):
         secoes.update({t:PERGUNTAS[1] for t in ("Situações desfavoráveis","A conferir")})
         secoes["Conferência local"]=PERGUNTAS[1]
         secoes["Recomendações"]=PERGUNTAS[2]
-    for tema, valor in linhas:
+    for tema, valor in _redacao(linhas):
         tema=secoes.get(tema,tema)
         if (blocos and tema==blocos[-1][0] and tema in
             PERGUNTAS
