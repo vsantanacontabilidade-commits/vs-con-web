@@ -31,7 +31,7 @@ def anteriores(p):
 def faltantes(p):
     if p["fim"] == 12:
         return dict.fromkeys(consultoria.IND, 0)
-    ant = p.get("anterior", {})
+    ant = p.get("anterior") or {}
     if not ant.get("partes"):
         return {}
     return consultoria.movimentos(
@@ -39,15 +39,49 @@ def faltantes(p):
     )
 
 
+def historico_municipal(p, ant, dez):
+    """Não subtrai saldos de fontes diferentes nem extrapola meses faltantes."""
+    fim=p["fim"]
+    a,z=[f.conta(f.anexo(x,1))[0] for x in (ant,dez)]
+    base=f.calc(z,a)
+    if fim==12:
+        return a,z,0
+    if base is None:
+        base=faltantes(p).get("Receita arrecadada")
+    if base is None and not p.get("orgao") and not p.get("filtro_fonte"):
+        import matriz
+        ano=p["ano"]-1
+        chave=f"hist_msc_{p['ibge']}_{ano}_{fim}"
+        if chave not in st.session_state:
+            st.session_state[chave]=matriz.atualizar(p["ibge"],ano,12,[fim])
+        prev=dict(p,ano=ano,matriz=st.session_state[chave])
+        def acumulado(m):
+            df=matriz.recorte(prev,m)
+            if df is not None:
+                return an.soma_cent(df[df.grupo.eq("rec")],"execucao")
+        parcial,anual=acumulado(fim),acumulado(12)
+        base=f.calc(anual,parcial)
+        if a is None:
+            a=parcial
+        if z is None:
+            z=anual
+    if a is None or z is None:
+        anterior=p.get("anterior") or {}
+        if anterior.get("partes"):
+            ate=consultoria.movimentos(dict(p,ano=p["ano"]-1,inicio=1,tcesp=anterior)).get("Receita arrecadada")
+            if a is None:
+                a=ate
+            if z is None:
+                z=ap.soma(ate,faltantes(p).get("Receita arrecadada"))
+    return a,z,base
+
+
 def parametros(p, ant, dez):
     fim = p["fim"]
     if fim == 12:
         return None
     chave = str((p["ibge"], p["ano"], fim))
-    a, z = [f.conta(f.anexo(x, 1))[0] for x in (ant, dez)]
-    base = f.calc(z, a)
-    if base is None:
-        base = faltantes(p).get("Receita arrecadada")
+    _,_,base=historico_municipal(p,ant,dez)
     st.caption(
         f"Arrecadação de {fim+1:02d} a 12/{p['ano']-1}. O sistema corrige somente esses meses. Confira a base antes de alterá-la."
     )
@@ -109,6 +143,10 @@ def projecoes(
     aberto = mes < 12
     linhas, notas = [], []
     receitas = []
+    if realizada is None and aberto:
+        futuro=ap.projetar(0,historico,taxa,mes)
+        linhas.append(["Projeção da receita","—","—",fmt(futuro),"Falta arrecadação acumulada"])
+        notas.append("Falta a arrecadação acumulada do exercício.")
     if realizada is not None:
         if aberto:
             anual = ap.projetar(realizada, historico, taxa, mes)
@@ -155,6 +193,10 @@ def projecoes(
                 nome = ("Resultado • uso integral da dotação" if d == 1 else "Resultado • média dos empenhos") if aberto else "Resultado"
                 linhas.append([nome, fmt(saldo), fmt(atual), fmt(f.calc(saldo, atual)),
                                situacao(saldo, "Superávit", "Déficit")])
+    if empenhado is None and aberto:
+        notas.append("Faltam os empenhos acumulados para projetar as despesas.")
+        for nome in ("Uso integral da dotação","Média mensal dos empenhos"):
+            linhas.append([nome,"—","—","—","Faltam empenhos"])
     if not linhas:
         linhas.append(["Execução incompleta", "—", "—", "—", "Pendente"])
     return (
@@ -178,12 +220,10 @@ def quadro(p, atual, ant, dez, cenario, saldos):
     r = rec(c)
     if r is None:
         r = saldos.get("Total - Arrecadada")
-    if r is None:
-        r = consultoria.movimentos(p).get("Receita arrecadada")
     pre = prev(c)
     if pre is None:
         pre = saldos.get("Total - Atualizada")
-    base = f.calc(rec(b), rec(a))
+    ate_anterior,ano_anterior,base=historico_municipal(p,ant,dez)
     geral = ap.projetar(r, cenario[1], taxa, m) if cenario else ap.projetar(r, None, taxa, m)
     tes = dict(p, filtro_fonte=("Fonte de recurso", "01"))
     tabela = an.filtrar(tes, "rec")
@@ -198,7 +238,7 @@ def quadro(p, atual, ant, dez, cenario, saldos):
 
     antes = None
     partes = {k:v for k,v in consultoria.anterior(p)["tcesp"]["partes"].items() if k[1]=="receitas"}
-    if len(partes) == m:
+    if set(partes)=={(i,"receitas") for i in range(1,m+1)}:
         antes = consultoria.movimentos(
             dict(tes, ano=ano - 1, tcesp=tcesp.montar(partes, {}, m))
         ).get("Receita arrecadada")
@@ -212,13 +252,13 @@ def quadro(p, atual, ant, dez, cenario, saldos):
         linhas.append([label, fmt(x), fmt(y)])
 
     linha(f"Previsão atualizada • {ano-1}", prev(b), orc_ant)
-    linha(f"Arrecadado até {m:02d}/{ano-1}", rec(a), antes)
+    linha(f"Arrecadado até {m:02d}/{ano-1}", ate_anterior, antes)
     if m < 12:
         linha(f"Arrecadado de {m+1:02d} a 12/{ano-1}", base, resto)
     if m < 12 and cenario:
         mensais = []
         for i in range(m + 1, 13):
-            anterior = p.get("anterior", {})
+            anterior = p.get("anterior") or {}
             if (i, "receitas") not in anterior.get("partes", {}):
                 break
             v = consultoria.movimentos(
@@ -236,16 +276,17 @@ def quadro(p, atual, ant, dez, cenario, saldos):
                         dict(tes, ano=ano - 1, inicio=i, fim=i, tcesp=p["anterior"])
                     ).get("Receita arrecadada"),
                 )
-    linha(f"Realizado em {ano-1}", rec(b), anual)
+    linha(f"Realizado em {ano-1}", ano_anterior, anual)
     linha(
         f"Excesso (+) ou frustração (-) • {ano-1}",
-        f.calc(rec(b), prev(b)),
+        f.calc(ano_anterior, prev(b)),
         f.calc(anual, orc_ant),
     )
     linha(f"Previsão atualizada • {ano}", pre, orc)
     linha(f"Arrecadado até {m:02d}/{ano}", r, t)
     if m < 12:
-        linha(f"Projeção de {m+1:02d} a 12/{ano}", f.calc(geral, r), f.calc(total, t))
+        futuro=ap.projetar(0,cenario[1],taxa,m) if cenario else None
+        linha(f"Projeção de {m+1:02d} a 12/{ano}", futuro, ap.projetar(0,resto,taxa,m))
     linha("Total até 31/12", geral, total)
     linha("Excesso (+) ou frustração (-)", f.calc(geral, pre), f.calc(total, orc))
     nota = (
@@ -255,12 +296,18 @@ def quadro(p, atual, ant, dez, cenario, saldos):
         + (" Sem histórico geral completo." if not cenario else "")
         + (" Sem histórico completo da Fonte 01." if not sazonal else "")
     )
+    if r is None:
+        nota+=" Falta arrecadação acumulada do exercício."
+    if t is None:
+        nota+=" Falta arrecadação acumulada da fonte 01."
+    if orc is None:
+        nota+=" Falta previsão atualizada da fonte 01 para calcular seu desvio."
     if orc_ant is not None or orc_atual is not None:
         nota += " Previsão da Fonte 01 complementada pelo usuário."
     if cenario and cenario[1] != base:
         nota += f" Base utilizada para os meses futuros • R$ {fmt(cenario[1])}."
     nota += (
-        " Geral pelo RREO ou base complementar. Fonte 01 pelos movimentos do TCE-SP ou planilha de conferência. Sem rateio do orçamento municipal. "
+        " Geral pelo RREO, TCE-SP, MSC ou base complementar. Fonte 01 pelos movimentos do TCE-SP ou planilha de conferência. Sem rateio do orçamento municipal. "
         + db.aviso(ant, dez)
     )
     return (
@@ -279,7 +326,7 @@ def caixa(p, prefeitura=False):
     from liquidez import CAMPOS
     prefixo=f"liq_{p['ibge']}_{p['ano']}_{p['fim']}_"
     prefixo+=str(p.get("orgao",""))
-    escopo="Prefeitura" if prefeitura else st.radio("Abrangência do caixa",["Prefeitura","Consolidado"],horizontal=True,key=prefixo+"base")
+    escopo="Prefeitura" if prefeitura else st.radio("Abrangência do caixa",["Consolidado","Prefeitura"],horizontal=True,key=prefixo+"abrangencia")
     st.caption("Use valores acumulados desde janeiro. Ajuste com sinal negativo para obrigações e positivo para créditos. Exclua valores já contabilizados. No consolidado, elimine transferências internas.")
     st.caption("Em branco, usamos os estágios identificados no balancete da Prefeitura e os RP gerais do Executivo ou, no consolidado geral, a despesa por natureza e a projeção municipal. Para a Prefeitura, informe a receita futura do próprio órgão.")
     entradas=[]
