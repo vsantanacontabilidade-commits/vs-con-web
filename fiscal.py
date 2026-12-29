@@ -56,12 +56,19 @@ def consultar_oficial(ibge, ano, per, poder="", freq="B", forcar=False):
 
 
 def _obter(ibge, ano, per, poder="", freq="B"):
+    dados = _demonstrativo_oficial(ibge, ano, per, poder, freq)
+    if dados.empty and not poder and freq=="B":
+        return _demonstrativo_oficial(ibge, ano, per, poder, freq, "RREO Simplificado")
+    return dados
+
+
+def _demonstrativo_oficial(ibge, ano, per, poder, freq, modelo=None):
     tipo = "rgf" if poder else "rreo"
     params = dict(
         id_ente=ibge,
         an_exercicio=ano,
         nr_periodo=per,
-        co_tipo_demonstrativo=tipo.upper(),
+        co_tipo_demonstrativo=modelo or tipo.upper(),
     )
     if poder:
         params.update(in_periodicidade=freq, co_poder=poder)
