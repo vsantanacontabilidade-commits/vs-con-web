@@ -194,7 +194,7 @@ def avaliar(paginas, comparativo, periodo):
                     ref = next((x.strip() for x in nota.split(".") if "RGF" in x), "")
                     if ref:
                         achados.append(["Referência fiscal", ref])
-            elif titulo.startswith(("Resultados acumulados", "Saldos do recorte")):
+            elif titulo.startswith(("Resultados da Execução", "Saldos do recorte")):
                 for r in linhas:
                     if r[0].startswith("Receita arrecadada - despesa"):
                         etapa = r[0].split()[-1]

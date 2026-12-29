@@ -73,16 +73,16 @@ def organizar(blocos,ano,mes,chave):
         return blocos
     saida={}
     proj=get("Projeções para")
-    cen=[r for r in proj[2] if r[0].startswith("R1 ")]
+    cen=[r for r in proj[2] if r[0].startswith("Projeção da receita")]
     gastos=[r for r in proj[2] if r[0].startswith(("D1 ","D2 "))]
     compar=get("Excesso ou frustração")
-    resultado=get("Resultados acumulados")
+    resultado=get("Resultados da Execução")
     linhas=[]
     def add(tema,frase):
         linhas.append([tema,frase])
     add("Assunto",f"Análise técnica de {MESES[mes-1]} de {ano} • acumulado de janeiro a {MESES[mes-1]}.")
     rec[0]=meses_receita(rec[0])
-    if "brutas" in rec[1][3]:
+    if "brutas" in rec[1][3] and len(rec[1][1]) == 5 and mes==12:
         rec[1]=(*rec[1][:3],"Valores brutos antes das deduções do Fundeb.")
     prev=None
     t,c,rows,n=rec[2]
@@ -101,11 +101,10 @@ def organizar(blocos,ano,mes,chave):
     if cen:
         r=cen[0]
         diferenca=saldo(valor(r[1]),prev)
-        colunas=["Método","Arrecadado","A arrecadar","Até 31/12","Desvio da previsão"]
+        colunas=["Indicador","Arrecadado","A arrecadar","Até 31/12","Desvio da previsão"]
         desvio=leitura(diferenca)+(" "+fmt(abs(diferenca)) if diferenca is not None else "")
         base=proj[3].split(". ")[0].rstrip(".")+"."
-        base += " R2 • Média mensal da receita não utilizada na projeção."
-        rec.insert(1,("Projeção da receita",colunas,[[r[0],r[2],r[3],r[1],desvio]],base))
+        rec.insert(1,("Receita até 31/12",colunas,[[r[0],r[2],r[3],r[1],desvio]],base))
     saida["Receitas"]=rec
     t,c,rows,n=des[2]
     if rows and len(c)==6 and rows[-1][0].startswith("Total"):
@@ -114,16 +113,15 @@ def organizar(blocos,ano,mes,chave):
         if fix and None not in vals:
             a,b,d=[fmt(v*100/fix) for v in vals]
             des[2]=(t,c,rows,f"Da despesa fixada, {a}% foram empenhados, {b}% liquidados e {d}% pagos.")
-        if des[0][2]:
-            dif=saldo(vals[-1],valor(des[0][2][-1][-1]))
-            if dif:
-                des[0]=(*des[0][:3],f"Conferir a diferença de R$ {fmt(abs(dif))} entre os pagamentos mensais e o total por natureza.")
+    dotacao=rows[-1][2] if rows and len(c)==6 and rows[-1][0].startswith("Total") else "—"
     anual=valor(cen[0][1]) if cen else None
     if gastos:
         saldos=[saldo(anual,valor(r[1])) for r in gastos]
-        des.insert(1,("Projeção da despesa",["Método","Empenhado","A empenhar","Até 31/12","Receita − despesa"],
-                   [[r[0],r[2],r[3],r[1],fmt(x)] for r,x in zip(gastos,saldos)],
-                   "Para estimar os novos empenhos, multiplique a dotação atualizada ÷ 12 ou a média dos empenhos pelos meses restantes."))
+        margem=saldo(valor(dotacao),valor(gastos[0][2]))
+        nota=f"Saldo da dotação após os empenhos do período • R$ {fmt(margem)}. " if margem is not None else ""
+        des.insert(1,("Projeção da despesa",["Método","Dotação atualizada","Empenhado","A empenhar","Até 31/12","Receita − despesa"],
+                   [[r[0],dotacao,r[2],r[3],r[1],fmt(x)] for r,x in zip(gastos,saldos)],
+                   nota+"D1 usa a dotação mensal. D2 usa a média dos empenhos."))
     saida["Despesas"]=des
     grupo=[fontes(q) for q in blocos.get("Despesas por fonte",[]) if q[2] and q[2][0][0]!="Sem abertura"]
     rp=get("Restos a pagar do Executivo")
@@ -142,7 +140,7 @@ def organizar(blocos,ano,mes,chave):
     ind=[]
     res=[r for r in resultado[2] if "empenhada" in r[0] or "liquidada" in r[0]]
     if res:
-        ind.append(("Resultados acumulados",resultado[1],res,""))
+        ind.append(("Resultados da Execução",resultado[1],res,""))
         trechos=[f"{r[3]} de R$ {fmt(abs(valor(r[2])))} pela despesa {r[0].split()[-1]}" for r in res if valor(r[2]) is not None]
         if trechos:
             add("Execução e cenários",". ".join(trechos)+".")
@@ -150,7 +148,7 @@ def organizar(blocos,ano,mes,chave):
     if cen and anual is None:
         add("Execução e cenários","Projeção pendente. Conferir os meses equivalentes do ano anterior.")
     elif cen:
-        add("Execução e cenários",f"R1 • Histórico corrigido pela inflação • R$ {cen[0][3]} a arrecadar e R$ {cen[0][1]} até 31/12.")
+        add("Execução e cenários",f"Projeção da receita • R$ {cen[0][3]} a arrecadar e R$ {cen[0][1]} até 31/12.")
         for g in gastos:
             x=saldo(anual,valor(g[1]))
             previstos.append(x)

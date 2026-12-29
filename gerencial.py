@@ -244,7 +244,7 @@ def quadros(
             else f" Anexo 14 indica R$ {fmt(informado)}. Conciliar antes de concluir."
         )
     q4 = (
-        "Resultados acumulados do município",
+        "Resultados da Execução",
         ["Comparativo", "Cálculo (R$)", "Resultado (R$)", "Situação"],
         [por_liquidacao, por_empenho] if b < 6 else [por_empenho, por_liquidacao],
         nota,
@@ -469,7 +469,7 @@ def quadros(
             ]
         )
     q6 = (
-        "Resultados fiscais sem RPPS",
+        "Resultados fiscais",
         ["Indicador", "Apurado", "Meta anual", "Diferença", "Comparação"],
         fiscais,
         (
@@ -732,7 +732,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 larguras = [1, 4.8]
             elif titulo.startswith("Memória dos percentuais"):
                 larguras = [1.7, 2.6, 0.8, 1, 1.35]
-            elif titulo.startswith("Resultados acumulados"):
+            elif titulo.startswith("Resultados da Execução"):
                 larguras = [2.4, 2, 1.2, 1.4]
             elif titulo == "Saldos do recorte":
                 larguras = [2.35, 1.95, 1, 0.85, 1, 0.95]
@@ -741,7 +741,9 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 larguras[-1] = 1.45
             if titulo.startswith("Movimentos mensais") and len(cols) in (4,6):
                 larguras = [0.65,1,1,1] if len(cols)==4 else [0.55,1,1.1]*2
-            if titulo.startswith(("Projeção da despesa","Projeção da receita")) and len(cols)==5:
+            if titulo=="Projeção da despesa" and len(cols)==6:
+                larguras = [1.86,1.15,1,1,1,1.15]
+            if titulo=="Receita até 31/12" and cols[0]=="Indicador":
                 larguras = [1.88,1,1,1,1.38]
             passo = (w - 62) / sum(larguras)
             for j, row in enumerate([cols] + rows):

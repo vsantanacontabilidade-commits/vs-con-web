@@ -397,7 +397,7 @@ def sintese(paginas):
                 t.startswith(
                     (
                         "Divergências entre MSC e RREO",
-                        "Resultados acumulados",
+                        "Resultados da Execução",
                         "Resultados fiscais",
                         "Excesso ou frustração de receita",
                         "Projeções para",

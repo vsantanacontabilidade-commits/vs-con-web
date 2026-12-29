@@ -176,15 +176,15 @@ def minuta(p,paginas,alertas,parecer,tc):
             for r in rows:
                 if titulo.startswith(("Limites e aplicações","Pessoal do Legislativo")) and r[-1] in ("Atende no período","Dentro do limite"):
                     favor.append(f"{r[0]} em {r[4]} ({r[3]}).")
-                elif titulo.startswith(("Resultados acumulados","Saldos do recorte")) and r[3]=="Superávit":
+                elif titulo.startswith(("Resultados da Execução","Saldos do recorte")) and r[3]=="Superávit":
                     favor.append(f"{r[0]} = R$ {r[2]}.")
                 elif titulo.startswith("Duodécimos •") and r[0]=="Acumulado" and r[4]!="—":
                     contexto.append(f"Repasses à Câmara no ano até {MESES[p['fim']-1]}, todas as fontes, R$ {r[4]}.")
-                elif titulo.startswith("Projeções para") and r[0].startswith(("R1 ","R2 ","D1 ","D2 ")) and r[1]!="—":
+                elif titulo.startswith("Projeções para") and r[0].startswith(("Projeção da receita","D1 ","D2 ")) and r[1]!="—":
                     contexto.append(f"{r[0]} até dezembro, R$ {r[1]}.")
                 elif titulo.startswith("Projeções para") and r[0].startswith("Resultado") and r[-1]=="Superávit":
                     favor.append(f"{r[0]} • superávit projetado de R$ {r[1]}.")
-                elif titulo.startswith("Resultados acumulados") and r[0].startswith("Receita arrecadada -") and r[2]!="—":
+                elif titulo.startswith("Resultados da Execução") and r[0].startswith("Receita arrecadada -") and r[2]!="—":
                     if not r[2].startswith("-"):
                         contexto.append(f"{r[0]} = R$ {r[2]}.")
             if cols[0]=="Execução":
@@ -231,7 +231,7 @@ def minuta(p,paginas,alertas,parecer,tc):
                 pend.append(titulo+". Conferir rubricas sem previsão ou arrecadação identificada.")
             if titulo.startswith("Despesas por fonte •") and rows[0][0]=="Sem abertura":
                 pend.append(titulo+". Falta a classificação da despesa.")
-            if titulo.startswith("Resultados fiscais sem RPPS"):
+            if titulo.startswith("Resultados fiscais"):
                 for r in rows:
                     if r[1]!="—":
                         contexto.append(f"{r[0]} de R$ {r[1]}"+(f", frente à meta anual de R$ {r[2]}." if r[2]!="—" else "."))
@@ -246,7 +246,7 @@ def minuta(p,paginas,alertas,parecer,tc):
                     contexto.append(f"Prefeitura • {sentido} de R$ {numero(abs(dif))} nos {etapa}." if i!=3 else f"Prefeitura • {sentido} de R$ {numero(abs(dif))} nas liquidações.")
             if titulo.startswith("Despesas por exercício") and "—" in rows[0]:
                 pend.append("Despesa de "+rows[0][0]+" sem série completa para comparação.")
-            if titulo.startswith("Resultados acumulados"):
+            if titulo.startswith("Resultados da Execução"):
                 saldos={r[0].split()[-1]:r[2] for r in rows if r[0].startswith("Receita arrecadada -") and r[2]!="—"}
                 if saldos.get("empenhada","").startswith("-") and "liquidada" in saldos and not saldos["liquidada"].startswith("-"):
                     contexto.insert(0,"A receita cobre as liquidações, mas os empenhos excedem a arrecadação em R$ "+saldos["empenhada"][1:]+". A diferença decorre de compromissos ainda não liquidados.")

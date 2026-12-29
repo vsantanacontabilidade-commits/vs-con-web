@@ -50,3 +50,21 @@ class TestResumo(unittest.TestCase):
         texto=str(out["Parecer"])
         for x in ("Excesso de R$ 10,00","Validada no cliente","prudencial","Saúde","Conferir valores e datas"):
             self.assertIn(x,texto)
+
+
+class TestFonte01(unittest.TestCase):
+    def test_fechamento(self):
+        from decimal import Decimal as D
+        from roteiro_vs import impostos_fonte01, TRIBUTOS
+        p = dict(ano=2026, fim=10, taxa_cenario=4.5)
+        def base(v):
+            return {nome:[D(100),D(v)] for nome in TRIBUTOS.values()}
+        docs={("Receitas",2025):base(50), ("Receitas",2026):base(70)}
+        self.assertEqual(len(impostos_fonte01(p,docs)[1]),5)
+        docs["Fechamento",2025]=base(80)
+        q=impostos_fonte01(p,docs)
+        self.assertEqual(q[2][0][-2:],["31,35","101,35"])
+        self.assertEqual(q[2][-1][-2:],["188,10","608,10"])
+        self.assertIn("8,10",q[3])
+        p["fim"]=12
+        self.assertEqual(len(impostos_fonte01(p,docs)[1]),5)

@@ -107,7 +107,7 @@ def projecoes(
     if realizada is not None:
         if aberto:
             anual = ap.projetar(realizada, historico, taxa, mes)
-            receitas = [("R1 • Histórico corrigido pela inflação", anual)]
+            receitas = [("Projeção da receita", anual)]
             if anual is None:
                 notas.append("Histórico incompleto. Informe a receita dos meses restantes do ano anterior.")
             else:

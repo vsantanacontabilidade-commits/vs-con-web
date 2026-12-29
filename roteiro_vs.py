@@ -1,7 +1,7 @@
 """Ordem estável da apresentação VS. Não modifica a base usada nos cálculos."""
 
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 import re
 import openpyxl
@@ -150,7 +150,12 @@ def balancete(data, p):
     ):
         raise ValueError
     y = int(linhas[2][-4:])
-    if (
+    fechamento = (
+        linhas[1].casefold() == "balancete da receita por fonte de recursos"
+        and y == p["ano"]-1 and p["fim"] < 12
+        and linhas[2].casefold() == f"período de janeiro a dezembro de {y}"
+    )
+    if not fechamento and (
         y not in (p["ano"] - 1, p["ano"])
         or linhas[2].casefold() != f"período de janeiro a {MESES[p['fim']-1]} de {y}"
     ):
@@ -185,7 +190,7 @@ def balancete(data, p):
             if len(v) != 6 or v[4] - v[1] != v[5]:
                 raise ValueError
             grupo[rub] = [v[1], v[4]]
-        return ("Receitas", y), grupo
+        return ("Fechamento" if fechamento else "Receitas", y), grupo
     if linhas[1].casefold() != "despesas no exercício por fonte de recurso":
         raise ValueError
 
@@ -215,6 +220,8 @@ def municipais(p, arquivos):
         if chave in doc:
             raise ValueError
         doc[chave] = grupo
+    if ("Fechamento",p["ano"]-1) in doc and ("Receitas",p["ano"]) not in doc:
+        raise ValueError
     for tipo in ["Receitas", "Despesas"]:
         if sum(k[0] == tipo for k in doc) == 1:
             raise ValueError
@@ -246,11 +253,11 @@ def entrada(p):
             and (not p.get("orgao") or tcesp.categoria(p["orgao"]) == "Prefeitura")
         ):
             arquivos = st.file_uploader(
-                "Balancetes da Prefeitura • mesmo período nos dois exercícios",
+                "Balancetes da Prefeitura • período atual, anterior e fechamento",
                 type=["pdf"],
                 accept_multiple_files=True,
                 key="pdf_vs" + str((identidade(p), p["ano"])),
-                help="Em pares por tipo. Receita por Fonte de Recursos (01) ou Despesas no Exercício por Fonte de Recurso. O recorte municipal permanece nos demais quadros.",
+                help="Envie o mesmo período dos dois anos por tipo. Para projetar a Fonte 01, inclua também o balancete da receita de dezembro do ano anterior.",
             )
             if arquivos:
                 try:
@@ -492,6 +499,41 @@ def fonte(p, doc):
     )
 
 
+def impostos_fonte01(p, doc):
+    """Usa apenas rubricas brutas do mesmo órgão e da mesma fonte."""
+    ano, mes = p["ano"], p["fim"]
+    anterior = doc["Receitas",ano-1]
+    atual = doc["Receitas",ano]
+    fechado = doc.get(("Fechamento",ano-1))
+    taxa = p.get("taxa_cenario")
+    projetar = mes<12 and fechado is not None and taxa is not None
+    from tcesp import MESES
+    corte = MESES[mes-1][:3]
+    campos = [f"Prevista {ano-1}", f"Até {corte}/{ano-1}", f"Prevista {ano}", f"Até {corte}/{ano}"]
+    nota = "Valores brutos antes das deduções do Fundeb."
+    valores = {}
+    if projetar:
+        fator = 1 + Decimal(str(taxa))/100
+        campos += ["A arrecadar","Até 31/12"]
+    for nome in TRIBUTOS.values():
+        dados = [*anterior[nome],*atual[nome]]
+        if projetar:
+            base = fechado[nome][1] - anterior[nome][1]
+            futuro = (base*fator).quantize(Decimal("0.01"),ROUND_HALF_UP)
+            dados.extend([futuro,atual[nome][1]+futuro])
+        valores[nome] = dados
+    titulo = "Impostos e transferências • Prefeitura, Fonte 01"
+    t,c,rows,_ = tabela(titulo,["Receita",*campos],valores,nota)
+    if projetar:
+        delta = sum(v[-1]-v[2] for v in valores.values())
+        situacao = "Excesso" if delta>0 else "Frustração" if delta<0 else "Diferença"
+        nota = (f"Antes das deduções do Fundeb. Base de {mes+1:02d} a 12/{ano-1} corrigida em {an.fmt(taxa)}%. "
+                f"{situacao} projetad{'o' if delta>0 else 'a'} de R$ {an.fmt(abs(delta))} frente à previsão.")
+    elif mes<12:
+        nota += f" Para projetar, informe a taxa e o balancete de dezembro de {ano-1} da Fonte 01."
+    return t,c,rows,nota
+
+
 def organizar(p, pares, d, ant, prev, doc):
     from gerencial import classificar
 
@@ -582,12 +624,7 @@ def organizar(p, pares, d, ant, prev, doc):
         restos(a["ano"], doc.get(("Restos", a["ano"]), {})) for a in anos
     ] + [q for q in qs if q[0].startswith("Restos a pagar do Executivo")]
     if doc.get(("Receitas", "prefeitura")) and "Receitas" in blocos:
-        q = blocos["Receitas"][1]
-        blocos["Receitas"][1] = (
-            "Impostos e transferências por exercício • Prefeitura, Fonte 01",
-            *q[1:3],
-            "Rubricas brutas antes das deduções do Fundeb. A soma deste grupo não representa a receita total nem a base dos mínimos legais.",
-        )
+        blocos["Receitas"][1] = impostos_fonte01(p,doc)
     if doc.get(("Despesas", "prefeitura")):
         dados = []
         for i, a in enumerate(anos):
