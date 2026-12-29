@@ -228,23 +228,20 @@ def por_grupo(p, k, etapas):
         if p.get("filtro_fonte"):
             tab = tab.loc[fonte.eq(p["filtro_fonte"][1])].copy()
             fonte = fr.codigos(tab, fr.CAMPOS[campo])
-        codigo = next(
-            (
-                tab[x]
-                for x in (
-                    ["ds_alinea", "natureza_receita"]
-                    if receita
-                    else [
-                        "ds_elemento_despesa",
-                        "natureza_despesa",
-                        "ds_categoria_economica",
-                        "cd_natureza_despesa",
-                    ]
-                )
-                if x in tab
-            ),
-            pd.Series("", index=tab.index),
-        )
+        # O elemento isolado (ex. 30) não identifica a categoria econômica.
+        codigo = pd.Series("", index=tab.index, dtype=str)
+        campos = (["natureza_receita","cd_natureza_receita","ds_alinea"] if receita
+                  else ["natureza_despesa","cd_natureza_despesa","ds_categoria_economica","ds_elemento_despesa"])
+        for chave in campos:
+            if chave not in tab:
+                continue
+            raw = tab[chave].fillna("").astype(str).str.strip()
+            cod = raw.str.extract(r"^(\d[\d.]*)", expand=False).fillna("").str.replace(".","",regex=False)
+            if chave in ("ds_elemento_despesa","ds_alinea"):
+                cod = cod.where(cod.str.len() >= (6 if not receita else 8),"")
+            if chave=="ds_categoria_economica":
+                cod = cod.mask(raw.str.contains(r"(?i)\bcorrentes?\b"),"3").mask(raw.str.contains(r"(?i)\bcapital\b"),"4")
+            codigo = codigo.where(codigo.ne(""),cod)
         origem = f"Movimentos recebidos de {tab.competencia.nunique() if len(tab) else 0} de {p['fim']-p.get('inicio',1)+1} meses"
         if not receita and len(tab):
             tab = etapas(tab)
