@@ -102,7 +102,7 @@ def ler(buf, p):
                 if chave not in TRIBUTOS.values():
                     raise ValueError
             else:
-                if not re.fullmatch(r"[0-9.]+", chave):
+                if not re.fullmatch(r"[0-9]{1,2}", chave):
                     raise ValueError
                 chave = chave.zfill(2)
                 if p.get("filtro_fonte") and chave != p["filtro_fonte"][1]:
@@ -477,19 +477,12 @@ def fonte(p, doc):
             "Complemento da VS. O total abrange as fontes informadas.",
         )
     q, _ = an.por_grupo(p, "des", classificar)
-    msc = next((x for x in matriz.quadros(p) if x[0] == "Despesas por fonte STN"), None)
-    if msc and (
-        not q
-        or q[2][0][0] == "Sem fonte identificada"
-        or (q[1][0] == "Fonte STN" and an.filtrar(p, "des") is None)
-    ):
-        q = msc
     if not q or q[2][0][0] == "Sem fonte identificada":
         return tabela(
             f"Despesas por fonte • {ano}",
             ["Fonte", *DES],
             {},
-            "Sem códigos de fonte no recorte. Use o complemento por exercício.",
+            "Fonte de recurso não informada. Importe o balancete por fonte do exercício.",
         )
     return (
         f"Despesas por fonte • {ano}",
