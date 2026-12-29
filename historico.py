@@ -29,12 +29,13 @@ def buscar(
     cancelar=None,
     progresso=None,
     usar_csv=True,
+    comparar_ano=False,
 ):
     falhas = []
     saidas = []
     for y, inicio, final, origem in [
         (ano, 1, fim, atuais),
-        (ano - 1, fim + 1, 12, anteriores),
+        (ano - 1, 1 if comparar_ano else fim + 1, 12, anteriores),
     ]:
         if inicio > final:
             saidas.append({})
@@ -97,6 +98,18 @@ def buscar(
                     falhas.append(
                         f"Base anual de receitas de {y} indisponível ou incompatível."
                     )
+        # Primeiro preserve a série sazonal necessária à projeção.
+        if comparar_ano and y == ano-1 and fim < 12:
+            futuro = tcesp.consultar(slug,y,12,dict(partes=partes,status=status),
+                primeiro=fim+1,cancelar=cancelar,progresso=progresso)
+            partes.update(futuro["partes"])
+            status.update(futuro["status"])
+            passado = tcesp.consultar(slug,y,fim,dict(partes=partes,status=status),
+                primeiro=1,cancelar=cancelar,progresso=progresso)
+            partes.update(passado["partes"])
+            status.update(passado["status"])
+            saidas.append(tcesp.montar(partes,status,12))
+            continue
         saidas.append(
             tcesp.consultar(
                 slug,
