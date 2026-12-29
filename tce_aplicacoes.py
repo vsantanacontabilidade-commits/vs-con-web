@@ -65,6 +65,14 @@ def extrair(texto, nome, ano, mes):
         return {}
     encontrados={}
     for s in linhas:
+        # Nos quadros com piso e realização, só leia a coluna expressamente rotulada.
+        if not re.search(r"\b(?:PROJETADO|PROJECAO|PREVISTO|META|FALTANTE)\b",s):
+            marcados=re.findall(r"\b(?:APLICAD[OA]|APURAD[OA]|REALIZAD[OA]|EXECUTAD[OA])\s*[:=]?\s*(\d{1,3},\d{1,4})\s*%",s)
+            if len(marcados)==1 and re.search(r"\b(?:MINIMO|LIMITE)\b",s) and len(re.findall(r"\d+[,\d]*\s*%",s))==2:
+                chaves=[k for k,regex in PADROES.items() if re.search(regex,s)]
+                if len(chaves)==1 and not re.search(r"(?:MINIMO|LIMITE) (?:APLICADO|APURADO)",s):
+                    encontrados.setdefault(chaves[0],set()).add(Decimal(marcados[0].replace(",",".")))
+                continue
         if re.search(r"\b(?:META|MINIMO|LIMITE|PREVISTO|PROJETADO|PROJECAO|FALTANTE)\b",s):
             continue
         percentuais=re.findall(r"(?<![\d.,-])(\d{1,3},\d{1,4})\s*%",s)
@@ -130,6 +138,26 @@ def consultar(nome,slug,ano,mes):
     return valores
 
 
+def complemento(p, nome):
+    import conferencia as c
+    from math import isfinite
+    if p["fim"] % 2 or nome not in (SAUDE,FOLHA,FUNDO):
+        return
+    anexo = 12 if nome == SAUDE else 8
+    v = p.get("anexos",{}).get(anexo)
+    if not v:
+        return
+    blocos,_ = c.aplicacao("saude" if anexo==12 else "fundeb", v, p["fim"]//2)
+    if not blocos:
+        return
+    valores=dict(blocos[0][1].values.tolist())
+    base,uso = (("Receitas do exercício com rendimentos","Despesas com recursos do exercício")
+                if nome==FUNDO else ("Base de cálculo","Despesa computável"))
+    b,u=valores.get(base),valores.get(uso)
+    if b is not None and u is not None and isfinite(b) and isfinite(u) and b>0 and u>=0:
+        return b,u
+
+
 def aplicar(p,paginas):
     p["links_aplicacoes"]={}
     if p.get("inicio")!=1 or (p.get("orgao") and tcesp.categoria(p["orgao"])!="Prefeitura") or p.get("filtro_fonte"):
@@ -145,16 +173,32 @@ def aplicar(p,paginas):
             usados=[]
             pendentes=[]
             novas=[]
+            referencias=[]
             for original in rows:
                 r=list(original)
                 novas.append(r)
                 if r[0] not in PADROES:
                     continue
+                par=complemento(p,r[0])
+                if par and "Diverg" not in r[5]:
+                    from conferencia import numero
+                    b,u=par
+                    percentual=numero(100*u/b)+"%"
+                    if (r[4] not in ("—",percentual) or r[2] not in ("—",numero(u))
+                        or r[1] not in ("—",numero(b))):
+                        r[5]="Divergência • conferir"
+                    else:
+                        r[1:5]=[numero(b),numero(u),r[3],percentual]
+                        r[5]="Atende no período" if 100*u/b>=float(r[3].split()[-1].rstrip("%").replace(",",".")) else "Abaixo do mínimo"
+                    referencias.append("anexos informados")
                 opcoes=dados.get(r[0],set())
                 if not opcoes:
-                    if "Divergência" not in r[5]:
+                    if r[4] != "—":
+                        if not par:
+                            referencias.append("Siconfi ou balancete")
+                    elif "Diverg" not in r[5]:
                         r[5]=PREJ
-                    pendentes.append(r[0])
+                        pendentes.append(r[0])
                     continue
                 if len(opcoes)!=1:
                     r[5]="Divergência • conferir"
@@ -173,6 +217,19 @@ def aplicar(p,paginas):
                 usados.append(r[0]+" "+pct)
             if usados:
                 nota+=" TCE-SP • "+", ".join(usados)+"."
+            if referencias:
+                nota+=" Sem confirmação do TCE-SP, mantida a apuração por "+" e ".join(dict.fromkeys(referencias))+"."
             if pendentes:
-                nota+=" Análise prejudicada • sem confirmação no TCE-SP. Valores de outras fontes são referências."
+                nota+=" Análise prejudicada quando faltam dados de aplicação."
             pg[i]=(titulo,cols,novas,nota)
+            por_nome={r[0]:r for r in novas if r[0] in PADROES}
+            for pagina in paginas:
+                for quadro in pagina:
+                    if quadro[0]!="Memória dos percentuais":
+                        continue
+                    for linha in quadro[2]:
+                        r=por_nome.get(linha[0])
+                        if r and len(linha)==5:
+                            linha[1]=(f"{r[2]} ÷ {r[1]} × 100" if "—" not in r[1:3]
+                                      else "Percentual declarado" if r[4]!="—" else "—")
+                            linha[2],linha[4]=r[4],r[5]
