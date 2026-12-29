@@ -283,12 +283,22 @@ def caixa(p, prefeitura=False):
     st.caption("Use valores acumulados desde janeiro. Ajuste com sinal negativo para obrigações e positivo para créditos. Exclua valores já contabilizados. No consolidado, elimine transferências internas.")
     st.caption("Em branco, usamos os estágios identificados no balancete da Prefeitura e os RP gerais do Executivo ou, no consolidado geral, a despesa por natureza e a projeção municipal. Para a Prefeitura, informe a receita futura do próprio órgão.")
     entradas=[]
+    anterior=None
+    if escopo=="Prefeitura" and not p.get("filtro_fonte") and p.get("inicio",1)==1 and p["fim"]<12:
+        from liquidez import recuperar_pdf
+        arquivo=st.file_uploader("Recuperar saldos do gerencial anterior da Prefeitura", type=["pdf"], key=prefixo+"_pdf_caixa")
+        if arquivo:
+            try:
+                anterior=recuperar_pdf(arquivo.getvalue(),p)
+                st.caption("Saldos do PDF usados apenas para completar campos ausentes na consulta.")
+            except Exception:
+                st.warning("PDF não aplicado. Confira o município, o período e os dois cenários da Prefeitura.")
     fontes=[""," • 01 + 91"]
     st.caption("Some as fontes 01 e 91 no Tesouro. Não some o Tesouro ao geral. Informe somente o repasse financiado pelas duas fontes e a receita líquida das deduções.")
     for fonte in fontes:
         st.markdown("**"+escopo+(fonte or " • Todas as fontes")+"**")
         chave=prefixo+escopo+fonte
-        dados={}
+        dados={"_anterior": anterior[len(entradas)]} if anterior else {}
         cols=st.columns(2)
         total_rp=st.checkbox("Informar saldo conjunto de RP processados e não processados"+fonte,key=chave+"total_rp")
         if total_rp:
@@ -298,7 +308,7 @@ def caixa(p, prefeitura=False):
                 continue
             if k in ("rep","inc") and escopo=="Consolidado" or k in ("rep","inc","rec") and p["fim"]==12:
                 continue
-            if k=="inc" and not st.checkbox("O saldo inclui repasses à Câmara",key=chave+"inclui"):
+            if k=="inc" and not st.checkbox("O saldo inclui repasses à Câmara",value=bool(anterior and anterior[len(entradas)]["inc"]),key=chave+"inclui"):
                 dados[k]=0
                 continue
             dados[k]=cols[i%2].number_input(label+fonte,value=None,format="%.2f",key=chave+k)
