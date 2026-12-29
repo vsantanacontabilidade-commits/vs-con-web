@@ -98,7 +98,9 @@ class ModeloVS(unittest.TestCase):
         d = Document(BytesIO(pv.word("Teste", [t])))
         textos = [p.text for p in d.paragraphs]
         self.assertLess(
-            textos.index("Situações favoráveis"),
-            textos.index("Situações desfavoráveis"),
+            textos.index("Como está a administração?"),
+            textos.index("Onde estão os riscos?"),
         )
+        self.assertLess(textos.index("Onde estão os riscos?"), textos.index("O que precisa ser feito?"))
+        self.assertIn("in loco", " ".join(textos))
         self.assertEqual(textos[-1], "VS SANTANA CONTABILIDADE LTDA")

@@ -217,6 +217,8 @@ def minuta(p,paginas,alertas,parecer,tc):
             acoes.append("Conferir as manifestações e decisões do TCESP antes de concluir sobre os alertas.")
     if not any(r[4]=='Pendente' for r in tc[2]):
         pend.append("Cobertura parcial do TCESP. Conferir o histórico do órgão e as respostas ao Tribunal.")
+    if pend:
+        acoes.append("Conferir as pendências in loco com a equipe responsável e registrar os documentos que fundamentam a validação.")
     if not acoes:
         acoes.append("Revisar as metas na próxima competência e conferir a documentação do órgão.")
     periodo = MESES[p["fim"]-1].capitalize() + " de " + str(p["ano"])
@@ -266,13 +268,23 @@ def minuta(p,paginas,alertas,parecer,tc):
     return "Minuta para revisão do contador • Parecer técnico",["Tema","Análise"],linhas,""
 
 
+PERGUNTAS = ("Como está a administração?", "Onde estão os riscos?", "O que precisa ser feito?")
+
+
 def paragrafos(linhas):
     """Reúne as frases do mesmo assunto sem alterar o conteúdo dos achados."""
     blocos=[]
+    secoes = {}
+    if any(t=="Execução e cenários" or t=="Situações favoráveis" for t,_ in linhas):
+        secoes = {t:PERGUNTAS[0] for t in ("Assunto","Base","Abrangência","Execução e cenários","Situações favoráveis")}
+        secoes.update({t:PERGUNTAS[1] for t in ("Situações desfavoráveis","A conferir")})
+        secoes["Conferência local"]=PERGUNTAS[1]
+        secoes["Recomendações"]=PERGUNTAS[2]
     for tema, valor in linhas:
+        tema=secoes.get(tema,tema)
         if (blocos and tema==blocos[-1][0] and tema in
-            ("Conclusão da VS","Situações desfavoráveis e riscos","A conferir","Recomendações")
-            and len(blocos[-1][1])+len(valor)<405):
+            PERGUNTAS
+            and len(blocos[-1][1])+len(valor)<330):
             blocos[-1][1]+=" "+valor
         else:
             blocos.append([tema,valor])
