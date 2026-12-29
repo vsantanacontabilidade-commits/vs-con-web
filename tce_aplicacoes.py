@@ -120,16 +120,18 @@ def consultar(nome,slug,ano,mes):
                 continue
         return resultados
 
-    valores={}
+    valores={"documentos":{}}
     with ThreadPoolExecutor(max_workers=2) as pool:
         for grupo in pool.map(serie,("instrucao","alerta")):
             for link,dados in grupo:
                 for k,v in dados.items():
                     valores.setdefault(k,set()).update(v)
+                    valores["documentos"].setdefault(k,[]).append(link)
     return valores
 
 
 def aplicar(p,paginas):
+    p["links_aplicacoes"]={}
     if p.get("inicio")!=1 or (p.get("orgao") and tcesp.categoria(p["orgao"])!="Prefeitura") or p.get("filtro_fonte"):
         return
     nome=p["mun_nome"]
@@ -139,6 +141,7 @@ def aplicar(p,paginas):
             if not titulo.startswith("Limites e aplicações") or len(cols)!=6:
                 continue
             dados=consultar(nome,slug,p["ano"],p["fim"]) if slug else {}
+            p["links_aplicacoes"]=dados.get("documentos",{})
             usados=[]
             pendentes=[]
             novas=[]

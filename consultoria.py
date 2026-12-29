@@ -433,12 +433,16 @@ def incluir(p, paginas, titulos, d=None):
     roteiro_vs.aplicar(p,paginas,titulos,d)
     texto = parecer_vs.minuta(p, paginas, alertas, parecer, tc)
     verificacao.finalizar(paginas,conferidos,texto)
-    import resumo_vs
+    import preventiva_vs, resumo_vs
+    quadros=[q for pg in paginas for q in pg]+[comp]
+    preventiva_vs.painel(p,quadros)
     if p["inicio"]==1 and not p.get("orgao") and not p.get("filtro_fonte"):
         blocos=dict(zip(titulos,paginas))
-        blocos["Minuta"]=[texto]
+        blocos["Minuta"]=[texto,comp]
         resumo=resumo_vs.organizar(blocos,p["ano"],p["fim"],"Minuta")
         if resumo is not blocos:
             texto=resumo["Minuta"][0]
+    else:
+        preventiva_vs.orientar_recorte(texto,preventiva_vs.conferir(quadros,p["ano"]))
     paginas.append([texto, alertas, tc, comp])
     titulos.append("Parecer técnico • minuta")

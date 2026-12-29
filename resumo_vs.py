@@ -90,8 +90,8 @@ def divergencia_pagamentos(despesas, ano):
         grupos.setdefault(v,[]).append(nome)
     if len(grupos)<2:
         return ""
-    lista=[" e ".join(nomes)+" • R$ "+fmt(v) for v,nomes in grupos.items()]
-    return "Diferença de R$ "+fmt(max(grupos)-min(grupos))+" nos pagamentos.\n"+". ".join(lista)+"."
+    lista=[" e ".join(nomes)+" R$ "+fmt(v) for v,nomes in grupos.items()]
+    return "Pagamentos divergem em R$ "+fmt(max(grupos)-min(grupos))+".\n"+". ".join(lista)+"."
 
 
 def distinguir(quadro):
@@ -207,7 +207,29 @@ def organizar(blocos,ano,mes,chave):
     if not parecer:
         return saida
 
+    from preventiva_vs import margem, conferir as revisar
+    testes=revisar(qs,ano)
     conclusao, favor, riscos, conferir, acoes = [], [], [], [], []
+    diferencas=[]
+    inconsistentes=set()
+    for item in testes:
+        if item["Situação"]!="Conferir":
+            continue
+        titulo,teste,msg=item["Quadro"],item["Verificação"],item["Resultado"]
+        if titulo.startswith("Despesas por natureza") and msg.startswith("Total menos"):
+            diferencas.append(teste.lower()+" "+msg.split(" = ")[-1])
+        elif titulo.startswith("Receitas por natureza") and "acima da previsão" in msg:
+            conferir.append(f"Receita {teste.lower()} acima da previsão em "+msg.split("em ")[-1].split(". ")[0]+". Verificar a origem e a recorrência.")
+        elif titulo.startswith("Limites e aplicações"):
+            inconsistentes.add(teste)
+        elif titulo=="Restos a pagar por fonte":
+            riscos.append("Restos a pagar da fonte "+teste+" — "+msg+". Conferir cobertura de caixa.")
+        elif titulo.startswith(("Projeção financeira","Comparativo entre exercícios")):
+            riscos.append(teste+" — "+msg)
+        elif titulo in ("Receitas","Despesas") and teste!="Pagamento":
+            conferir.append(teste+" — "+msg)
+    if diferencas:
+        conferir.append("Dotações sem detalhamento por natureza — "+", ".join(diferencas)+". Conferir a composição.")
     if orc is not None:
         situacao="déficit" if orc<0 else "superávit" if orc>0 else "equilíbrio"
         frase=f"Até {MESES[mes-1]}, o Município registrou {situacao} orçamentário"
@@ -224,11 +246,23 @@ def organizar(blocos,ano,mes,chave):
     if orc is None and texto:
         conclusao.append(texto)
     if mes<12:
+        m=margem(anual,gastos,valor(cen[0][2]) if cen else None,orc)
+        if m:
+            espaco,novos,ajuste=m
+            if espaco>=0:
+                conclusao.append(f"Para fechar em equilíbrio, a margem estimada para novos empenhos é de R$ {fmt(espaco)}. O ritmo atual indica R$ {fmt(novos)}.")
+            else:
+                conclusao.append(f"Mesmo sem novos empenhos, faltariam R$ {fmt(-espaco)} para cobrir os compromissos já assumidos.")
+            if espaco<0:
+                acoes.append("Finanças deve reavaliar os empenhos vigentes e a previsão de receita. Suspender novos gastos discricionários, isoladamente, não cobriria a diferença.")
+            elif ajuste>0:
+                acoes.append(f"Finanças deve rever R$ {fmt(ajuste)} dos gastos projetados, preservar obrigações legais e conferir o caixa por fonte.")
         cenarios={r[0]:saldo(anual,valor(r[1])) for r in gastos}
         media=cenarios.get("Média mensal dos empenhos")
         integral=cenarios.get("Uso integral da dotação")
         if media is not None and media<0 and integral is not None and integral<0:
-            conclusao.insert(0,"A VS recomenda cautela com novas despesas. Os dois cenários apontam déficit no encerramento do exercício.")
+            if not m:
+                conclusao.insert(0,"A VS recomenda cautela com novos compromissos. Os dois cenários indicam déficit.")
             riscos.append(f"Déficit estimado em 31/12 de R$ {fmt(-media)} pelo ritmo dos empenhos ou R$ {fmt(-integral)} pelo uso integral da dotação.")
         else:
             for metodo,v in cenarios.items():
@@ -237,42 +271,60 @@ def organizar(blocos,ano,mes,chave):
         if not cenarios or None in cenarios.values():
             conferir.append("Projeção incompleta. Verificar a série de receitas e a execução da despesa.")
         if (orc is not None and orc<0) or any(v is not None and v<0 for v in cenarios.values()):
-            acoes.append("Finanças deve revisar os empenhos a liquidar e conferir o caixa e a receita esperada por fonte antes de autorizar novas despesas.")
+            if not m or m[2]<=0:
+                acoes.append("Finanças deve revisar os empenhos a liquidar e conferir o caixa e a receita esperada por fonte antes de autorizar novas despesas.")
     elif orc is not None and orc<0:
         acoes.append("No encerramento, a Contabilidade deve conciliar os empenhos, os restos a pagar e o caixa por fonte.")
     for r in fiscal[2]:
         if valor(r[3]) is not None and any(k in r[0].lower() for k in ("primário","nominal")) and valor(r[3])<0:
             riscos.append(f"O resultado {r[0].split(' •')[0].lower()} ficou R$ {fmt(-valor(r[3]))} abaixo da meta anual."+(" A diferença parcial, por si só, não comprova descumprimento." if mes<12 else ""))
+    faltou_repasse=""
     if total=="—" or "regulares" not in status:
-        conferir.append("Duodécimos da Câmara. "+("Total indisponível. " if total=="—" else "")+status.capitalize()+".")
+        camara="Duodécimos. "+("Total indisponível. " if total=="—" else "")+status.capitalize()+"."
+        if "irregularidade" in status:
+            conferir.append(camara)
+        else:
+            faltou_repasse=camara
     faltas=[]
     for r in lim[2]:
         nome,est=r[0],r[5]
-        if est=="Análise prejudicada":
+        if nome in inconsistentes:
+            conferir.append(nome+" — percentual incompatível com a base e o valor computado. Recalcular antes de validar.")
+        elif est=="Análise prejudicada":
             faltas.append(nome.split(" •")[0])
         elif "Diverg" in est or valor(r[4]) is None:
             if nome.startswith(("Ensino","Saúde","Fundeb","ETI","Pessoal","Dívida")) or "Diverg" in est:
                 conferir.append(nome+" requer conferência da base e do valor apurado.")
         elif est in ("Atende no período","Dentro do limite"):
-            favor.append(nome.split(" •")[0]+" ("+r[4]+")" if "Pessoal" not in nome else nome+" ("+r[4]+")")
+            favor.append(nome.replace("Pessoal • ","Pessoal ").replace(" • MDE","").replace("Dívida consolidada líquida","DCL")+" "+r[4])
         elif any(s in est for s in ("Abaixo","Acima","Prudencial","Alerta")):
             riscos.append(f"{nome} atingiu {r[4]} ({est.lower()}).")
             acoes.append("Revisar o cálculo de "+nome+" e definir medidas de ajuste.")
     if faltas:
-        conferir.append("Análise prejudicada para "+", ".join(dict.fromkeys(faltas))+". Confirmar as receitas e despesas elegíveis no AUDESP antes de concluir sobre os mínimos.")
+        conferir.append("Análise prejudicada — "+", ".join(dict.fromkeys(faltas))+". Conferir no AUDESP.")
+    if faltou_repasse:
+        if faltas:
+            conferir[-1]+=" "+faltou_repasse
+        else:
+            conferir.append(faltou_repasse)
     divergencia=divergencia_pagamentos(des,ano)
     if divergencia:
         conferir.insert(0,divergencia.replace("\n"," "))
-        acoes.append("A Contabilidade deve conciliar os pagamentos e estornos por mês, órgão e fonte antes de validar o total pago.")
-    acoes.append("Se a avaliação bimestral indicar receita insuficiente para atingir a meta primária ou nominal, cada Poder deve limitar empenhos e movimentação financeira por ato próprio nos 30 dias seguintes, observadas a LDO e as exceções do art. 9º da LRF.")
+        acoes.append("Contabilidade deve conciliar pagamentos e estornos por mês, órgão e fonte antes de validar o total.")
+    acoes.append("Se a avaliação bimestral indicar risco de insuficiência de receita para a meta primária ou nominal, cada Poder deve limitar empenhos e movimentação financeira por ato próprio nos 30 dias seguintes, conforme a LDO e as exceções do art. 9º da LRF.")
     orig=parecer[0][2]
+    for _,aviso in orig:
+        if "Pendência informada em " in aviso or "Situação a verificar." in aviso:
+            conferir.append(aviso)
+    if any("Pendência informada em " in a or "Situação a verificar." in a for a in conferir):
+        acoes.append("Verificar a manifestação e a baixa de cada alerta no TCE-SP.")
     conferir.extend(r[1] for r in orig if r[0]=="Conferência local" or "validada no cliente" in r[1].lower())
     linhas=[]
     for tema,frases in [("Conclusão da VS",conclusao),("Situações favoráveis",favor),
                          ("Situações desfavoráveis e riscos",riscos),("A conferir",conferir),("Recomendações",acoes)]:
         if frases:
             if frases is favor:
-                frases=[". ".join(favor)+"."] if any("projetado" in f for f in favor) else ["Dentro dos limites no período de cada apuração — "+", ".join(favor)+"."]
+                frases=[". ".join(favor)+"."] if any("projetado" in f for f in favor) else [""+", ".join(favor)+"."]
             linhas.extend([tema,f] for f in frases)
     linhas.extend(r for r in orig if r[0] in ("Emissão","Responsável"))
     saida[chave]=[(parecer[0][0],["Tema","Análise"],linhas,"")]
