@@ -293,10 +293,28 @@ def quadros(
         ap.calcular(saldos or {}, ano).items()
     ):
         oficial_pct = f.cel(s, codigos[i], "% Aplicado.*") if i < 3 else None
+        # Aceitar variações do nome da conta, sem confundir o mínimo com o aplicado.
+        if i in (1,2) and oficial_pct is None and not s.empty:
+            from tce_aplicacoes import normal
+            termos = s.conta.map(normal)
+            if i == 2:
+                alvo = termos.str.contains(r"ACOES E SERVICOS PUBLICOS DE SAUDE|\bASPS\b")
+            else:
+                alvo = termos.str.contains("FUNDEB") & termos.str.contains("REMUNERACAO")
+            linhas = s.loc[alvo]
+            colunas = linhas.coluna.map(normal)
+            def unico(padrao):
+                serie = linhas.loc[colunas.str.fullmatch(padrao),"valor"].dropna().unique()
+                return float(serie[0]) if len(serie)==1 else None
+            oficial_pct = unico(r"(?:% APLICAD[OA]|PERCENTUAL APLICAD[OA])(?: NO EXERCICIO)?(?: \([A-Z]\))?")
+            if local is None and uso is None:
+                uso = unico(r"VALOR APURADO.*")
         indice = local if local is not None else oficial_pct
         if local is None and oficial_pct is not None:
             base = None
-            uso = f.cel(s, codigos[i], "Valor Apurado.*")
+            publicado = f.cel(s, codigos[i], "Valor Apurado.*")
+            if publicado is not None:
+                uso = publicado
         status = (
             "Sem apuração"
             if indice is None
@@ -1320,6 +1338,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     ):
         import tce_aplicacoes
         tce_aplicacoes.consultar.clear(nome,slug,ano,2*b)
+        ss.pop(f"vs_fontes_{ibge}_{ano-1}_{2*b}", None)
         ss.pop(f"orc_msc_{ibge}_{ano}_{2*b}", None)
         ss.pop(f"msc_{ibge}_{ano}_{2*b}", None)
         ss.pop(f"comparativo_{ibge}_{ano}_12", None)
