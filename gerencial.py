@@ -1190,6 +1190,8 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
     )
     if selecao == "Relatório resumido":
         iniciais = ("Receitas", "Despesas", "Despesas por fonte", "Restos a pagar", "Resultado financeiro")
+        if recorte and tcesp.categoria(recorte.get("orgao") or "")=="Câmara":
+            iniciais+=("Duodécimos da Câmara",)
         exportar = {k:opcoes[k] for k in iniciais if k in opcoes}
         resumo = [q for q in an.sintese(paginas)
                   if not q[0].startswith("Divergências entre MSC")]
