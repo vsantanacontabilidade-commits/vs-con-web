@@ -249,35 +249,45 @@ def categoria(nome):
     texto = (
         unicodedata.normalize("NFKD", nome.upper()).encode("ascii", "ignore").decode()
     )
-    for grupo, padrao in zip(
-        CATEGORIAS,
-        (
-            r"\b(?:PREFEITURA|PREF|PM)\b",
-            r"\b(?:CAMARA|CAM|CM)\b",
-            r"\b(?:AUTARQUIA|SAAE|SAE|DAAE|DAE|SERVICO AUTONOMO)\b",
-            r"\b(?:INSTITUTO|INST|IPREM|IPREV)\b",
-        ),
-    ):
+    # A sigla é uma sugestão de categoria, nunca uma chave para somar entidades.
+    texto = re.sub(r"\b([PC])\.\s*M\.?(?=\s|$)", r"\1M", texto)
+    padroes = (
+        ("Institutos", r"\b(?:INSTITUTO|INST|IPREM|IPREV|IPRES|IPSM|INPREV|PREVIM|IPRE[A-Z]+|[A-Z]+PREV)\b"),
+        ("Autarquias", r"\b(?:AUTARQUIA|SAAE|SAE|SAEM|SAMAE|SAAEB|SEMAE|DAAE|DAE|SAEV|SAAET|SERVICO AUTONOMO|DEPARTAMENTO AUTONOMO)\b"),
+        ("Outros órgãos", r"\b(?:FUNDO|FUNDACAO|EMPRESA PUBLICA|CONSORCIO|COMPANHIA)\b"),
+        ("Câmara", r"\b(?:CAMARA|CAM|CM|LEGISLATIVO MUNICIPAL)\b"),
+        ("Prefeitura", r"\b(?:PREFEITURA|PREF|PM|EXECUTIVO MUNICIPAL)\b"),
+    )
+    for grupo, padrao in padroes:
         if re.search(padrao, texto):
             return grupo
     return "Outros órgãos"
 
 
-def orgaos(p, grupo=None):
-    nomes = sorted(
-        {
-            str(v).strip()
-            for t in TIPOS
-            for v in movimentos(p, t).get("orgao", [])
-            if pd.notna(v) and str(v).strip()
-        },
-        key=str.casefold,
-    )
-    return [n for n in nomes if not grupo or categoria(n) == grupo]
+def orgaos(p, grupo=None, *, historico=False):
+    """Lista entidades do recorte. O histórico só amplia o catálogo de nomes."""
+    nomes = set()
+    def incluir(serie):
+        for nome in pd.Series(serie, dtype="object").dropna().unique():
+            nome = str(nome).strip()
+            if nome and nome.casefold() not in ("consolidado", "todos os órgãos"):
+                nomes.add(nome)
+
+    for tipo in TIPOS:
+        incluir(movimentos(p, tipo).get("orgao", []))
+    for tabela in (p.get("quadros") or {}).values():
+        if isinstance(tabela, pd.DataFrame) and "Órgão" in tabela:
+            incluir(tabela["Órgão"])
+    if historico:
+        for tipo in TIPOS:
+            df = (p.get("anterior") or {}).get(tipo)
+            if isinstance(df, pd.DataFrame) and {"orgao","competencia"} <= set(df):
+                incluir(df.loc[df.competencia.str.endswith("/"+str(p["ano"]-1), na=False), "orgao"])
+    return sorted((n for n in nomes if not grupo or categoria(n)==grupo), key=lambda n:(n.casefold(),n))
 
 
 def movimentos(p, tipo):
-    df = p["tcesp"][tipo]
+    df = p["tcesp"].get(tipo, pd.DataFrame())
     if df.empty:
         return df
     periodos = [f"{m:02d}/{p['ano']}" for m in intervalo(p)]
