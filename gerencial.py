@@ -1273,8 +1273,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                     st.markdown("#### " + titulo)
                     st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
                     st.write(nota)
-                    import verificacao
-                    verificacao.painel(rows)
+
 
 
 def tela(nome, ibge, ano, slug, periodo_col, buscar_col):

@@ -1438,6 +1438,8 @@ def main():
             unsafe_allow_html=True,
         )
         st.text(user["nome"])
+        if admin:
+            st.caption("Consultoria • 644 municípios do TCE-SP")
         area = st.radio(
             "Navegação",
             [
@@ -1500,7 +1502,7 @@ def main():
         if arquivos:
             formato_col = filtros
     if admin:
-        nome = a.selectbox("Município", list(MUNICIPIOS))
+        nome = a.selectbox("Município", list(MUNICIPIOS), index=list(MUNICIPIOS).index("Araçoiaba da Serra"), help="Digite o nome do município. O TCE-SP abrange 644 municípios, exceto a capital.")
     else:
         nome = user["municipio_nome"]
         a.text_input("Município", nome, disabled=True)

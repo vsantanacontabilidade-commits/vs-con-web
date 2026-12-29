@@ -187,7 +187,13 @@ def relatorio(p, doc):
         st.info(
             "Repasses em consulta. Aguarde a conclusão antes de emitir o PDF da Câmara."
         )
-    return quadros(doc, ano, fim, valores, reservas)
+    from verificacao import repasses_locais
+    local=repasses_locais(p,doc,valores)
+    saida=quadros(local, ano, fim, valores, reservas)
+    for r in saida[0][2][:-1]:
+        if "Duodécimo • "+r[0] in p["_eventos_repasses"]:
+            r[-1]="Validada no cliente" if r[-1]!="Divergência" else "Divergência • validada no cliente"
+    return saida
 
 
 def quadros(doc, ano, fim, valores, reservas=()):

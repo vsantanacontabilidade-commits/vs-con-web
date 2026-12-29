@@ -38,15 +38,16 @@ def linhas_oficiais(texto):
     if "ALERTA AOS PREFEITOS" not in texto:
         return {}
     dados = {}
-    for nome, info in MUNICIPIOS.items():
-        cod = info["ibge"]
-        if cod not in INDICE:
+    # Preferir nomes longos para que nomes curtos, por exemplo,
+    # não sejam associados a registros de outras cidades.
+    codigos={normal(nome):info["ibge"] for nome,info in MUNICIPIOS.items()}
+    nomes="|".join(map(re.escape,sorted(codigos,key=len,reverse=True)))
+    padrao=r"\b(\d+)/989/26\s+("+nomes+r")\s+([A-Z .'-]{3,90}?)\s+(I\s*,\s*V|V|I)(?=\s+\d|\s+ORDEM|$)"
+    for m in re.finditer(padrao,texto):
+        cod=codigos[m[2]]
+        if cod in INDICE and m[1]!=INDICE[cod][0]:
             continue
-        proc = INDICE[cod][0]
-        # O número do processo e o município devem coincidir na mesma linha lógica.
-        m = re.search(r"\b"+proc+r"/989/26\s+"+re.escape(normal(nome))+r"\s+([A-Z .'-]{3,90}?)\s+(I\s*,\s*V|V|I)(?=\s+\d|\s+ORDEM|$)", texto)
-        if m:
-            dados[cod] = m[2].replace(" ","").split(",")
+        dados[cod]=(m[1],m[4].replace(" ","").split(","))
     return dados
 
 @st.cache_data(ttl=3600,show_spinner=False)
@@ -79,9 +80,9 @@ def localizar(p,consulta=buscar):
     perfil = tcesp.categoria(p["orgao"]) if p.get("orgao") else "Consolidado"
     cod = str(p["ibge"])
     if (p["ano"]!=2026 or perfil not in ("Prefeitura","Consolidado")
-        or cod not in INDICE or MUNICIPIOS.get(p["mun_nome"],{}).get("ibge") != cod):
+        or MUNICIPIOS.get(p["mun_nome"],{}).get("ibge") != cod):
         return {}
-    proc, meses_i = INDICE[cod]
+    proc, meses_i = INDICE.get(cod,(None,()))
     registros={}
     for m in SDG:
         if not p["inicio"]<=m<=p["fim"]:
@@ -96,9 +97,14 @@ def localizar(p,consulta=buscar):
             incisos = consulta(m).get(cod)
         except Exception:
             pass
+        processo=proc
+        if isinstance(incisos,tuple):
+            processo,incisos=incisos
+        if not processo:
+            continue
         origem = "PDF" if incisos else "índice conferido"
         for inciso in incisos or (["I","V"] if m in meses_i else ["V"]):
-            registros[m,"Prefeitura",proc+"/989/26",inciso] = ("A verificar",f"SDG {SDG[m]}/26 • {origem}")
+            registros[m,"Prefeitura",processo+"/989/26",inciso] = ("A verificar",f"SDG {SDG[m]}/26 • {origem}")
     return registros
 
 def conciliar(p, registros, arquivo):

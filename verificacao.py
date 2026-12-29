@@ -36,7 +36,7 @@ def calcular(row, base, uso, confirmar=False):
             raise ValueError(
                 "Informe a base e o valor computado para apurar o percentual."
             )
-        if not status.startswith("Divergência"):
+        if status!="Análise prejudicada" and not status.startswith("Divergência"):
             return list(row)
         base, uso = b, u
     if confirmar and "—" in (base, uso):
@@ -272,7 +272,7 @@ def finalizar(paginas, aplicados, texto):
         return
     for pag in paginas:
         for i, (t, c, rows, nota) in enumerate(pag):
-            if not isinstance(rows, Linhas):
+            if not isinstance(rows, Linhas) or not any(r[0] in aplicados for r in rows):
                 continue
             for r in rows:
                 r.append(SELO if r[0] in aplicados else "—")
@@ -291,7 +291,57 @@ def finalizar(paginas, aplicados, texto):
                 f"{nome} • {SELO} em {e['data'][:10]}. Origem {ant}. Adotado {atual}. {e['linha'][5]}.",
             ],
         )
+        if nome.startswith(("Duodécimo • ","Pagamento • ")):
+            texto[2][pos][1]=f"{nome} • {SELO} em {e['data'][:10]}. Origem {ant}. Adotado R$ {atual}."
+        if e.get("providencia"):
+            texto[2][pos][1]+=" "+e["providencia"]+(" • prazo "+e["prazo"] if e.get("prazo") else "")
         pos += 1
+
+
+def monetaria(nome, valor):
+    return [nome,"—","—","—",valor,"Pendente" if valor=="—" else "A conferir"]
+
+
+def montar(p,paginas,titulos):
+    """Aplica correções mensais apenas à visão local. Mantém o quadro oficial por natureza."""
+    user=acesso.sessao(st.session_state.get("ticket"))
+    if not user:
+        return {}
+    try:
+        hist=registros(user,p)
+    except Exception:
+        st.warning("Histórico local indisponível. Usando os dados de origem.")
+        return {}
+    indicadores=next((r for pg in paginas for _,_,r,_ in pg if isinstance(r,Linhas)),None)
+    ficha=Linhas()
+    campos=list(indicadores.info[3]) if indicadores is not None else []
+    nota=indicadores.info[4] if indicadores is not None else ""
+    aplicados={}
+    for secao,pg in zip(titulos,paginas):
+        if secao!="Despesas":
+            continue
+        for i,(titulo,cols,rows,rodape) in enumerate(pg):
+            if not titulo.startswith("Movimentos mensais • despesas") or len(cols)!=4 or not rows or not rows[-1][0].startswith("Total"):
+                continue
+            novos=[list(r) for r in rows]
+            for linha in novos[:-1]:
+                nome="Pagamento • "+linha[0]
+                campo=monetaria(nome,linha[3])
+                campos.append(campo)
+                ultimo=hist.get(nome,[None])[0]
+                if ultimo and ultimo["acao"]!="Desfazer" and ultimo["origem"]==identidade(campo,nota):
+                    linha[3]=ultimo["linha"][4]
+                    aplicados[nome]=ultimo
+            if aplicados:
+                vals=[r[3] for r in novos[:-1]]
+                novos[-1][3]=numero(sum(quantia(v) for v in vals)) if "—" not in vals else "—"
+                pg[i]=(titulo,cols,novos,rodape+" Pagamentos com conferência local. O demonstrativo por natureza permanece como referência independente.")
+    campos.extend(p.pop("_campos_repasses",[]))
+    aplicados.update(p.pop("_eventos_repasses",{}))
+    if campos:
+        ficha.info=(p,user,hist,campos,nota)
+        painel(ficha)
+    return aplicados
 
 
 def painel(rows):
@@ -299,13 +349,23 @@ def painel(rows):
         return
     p, user, hist, originais, nota = rows.info
     key = "cv_" + sha256(chave(user, p).encode()).hexdigest()[:16]
-    with st.expander("Conferir divergência e validar no cliente"):
+    with st.expander("Conferência Técnica In Loco"):
         st.caption(
             f"{p['mun_nome']} • {p['inicio']:02d} a {p['fim']:02d}/{p['ano']} • {p.get('orgao') or 'Consolidado'} • {' '.join(p.get('filtro_fonte') or ['Todas as fontes'])}. A conferência vale para esta conta e seleção."
         )
         nomes = [r[0] for r in originais]
+        def vigente(r):
+            ultimo=hist.get(r[0],[None])[0]
+            return ultimo if ultimo and ultimo["acao"]!="Desfazer" and ultimo["origem"]==identidade(r,nota) else None
+        lista=[]
+        for r in originais:
+            ev=vigente(r)
+            lista.append({"Indicador":r[0],"Origem":r[4],"Adotado":ev["linha"][4] if ev else r[4],
+                          "Situação":SELO if ev else r[5],"Providência":ev.get("providencia","") if ev else "",
+                          "Prazo":ev.get("prazo","") if ev else ""})
+        st.dataframe(lista,hide_index=True,use_container_width=True)
         first = next(
-            (i for i, r in enumerate(originais) if r[-1].startswith("Divergência")), 0
+            (i for i, r in enumerate(originais) if not vigente(r) and r[-1].startswith(("Divergência","Análise prejudicada","Sem apuração","Pendente"))), 0
         )
         nome = st.selectbox("Indicador para conferência", nomes, index=first, key=key)
         row = originais[nomes.index(nome)]
@@ -346,7 +406,14 @@ def painel(rows):
             horizontal=True,
         )
         b, u = row[1:3]
-        if escolha == opcoes[1]:
+        repasse=nome.startswith("Duodécimo • ")
+        dinheiro=repasse or nome.startswith("Pagamento • ")
+        data_repasse=None
+        if repasse and escolha!="Desfazer":
+            data_repasse=st.date_input("Data do crédito no extrato",value=None,format="DD/MM/YYYY",key=k+"credito")
+        if dinheiro and escolha==opcoes[1]:
+            u=st.text_input("Repasse recebido (R$)" if repasse else "Pagamento líquido no mês (R$)",anterior["linha"][4] if municipal else (row[4] if row[4]!="—" else ""),key=k+"vl")
+        elif escolha == opcoes[1]:
             if municipal:
                 b, u = anterior["linha"][1:3]
             c1, c2 = st.columns(2)
@@ -362,7 +429,14 @@ def painel(rows):
         linha = row
         if escolha != "Desfazer":
             try:
-                linha = calcular(row, b, u, escolha == opcoes[0])
+                if dinheiro:
+                    linha=list(row)
+                    linha[4]=numero(quantia(u if escolha==opcoes[1] else row[4]))
+                    if repasse and (quantia(linha[4])<0 or (data_repasse and data_repasse.strftime("%m/%Y")!=nome.split()[-1])):
+                        raise ValueError("Confira o valor e o mês do crédito.")
+                    linha[5]=SELO
+                else:
+                    linha = calcular(row, b, u, escolha == opcoes[0])
                 st.info("Após a conferência • " + linha[4] + " · " + linha[5])
                 if escolha == opcoes[1] and "Siconfi" in origem[2]:
                     delta = quantia(linha[4][:-1]) - quantia(origem[2].split()[-1][:-1])
@@ -370,9 +444,14 @@ def painel(rows):
             except ValueError as exc:
                 erro = True
                 st.caption(str(exc))
-        obs = st.text_input(
-            "Documento ou observação da conferência", max_chars=300, key=k + "obs"
-        )
+        obs=st.text_input("Documento comprobatório • número, data ou referência",max_chars=300,key=k+"obs")
+        motivo=st.text_area("Justificativa da alteração ou da conferência",max_chars=500,key=k+"mot")
+        responsavel=st.text_input("Responsável pela conferência",value=user["nome"],max_chars=100,key=k+"tec")
+        providencia=st.text_input("Providência recomendada",max_chars=250,key=k+"prov")
+        prazo=st.date_input("Prazo para regularização",value=None,format="DD/MM/YYYY",key=k+"prazo")
+        if escolha!="Desfazer":
+            erro=erro or not obs.strip() or not responsavel.strip() or (escolha==opcoes[1] and not motivo.strip())
+            st.caption("Identifique o documento e o responsável. Para alterar valores, registre a justificativa. O salvamento atualiza os cálculos e o parecer.")
         if st.button(
             "Desfazer validação" if escolha == "Desfazer" else "Validar no cliente",
             key=k + "ok",
@@ -389,7 +468,9 @@ def painel(rows):
                 linha=linha,
                 nome=user["nome"],
                 acao=escolha,
-                obs=obs,
+                credito=data_repasse.isoformat() if data_repasse else None,
+                obs=obs.strip(), justificativa=motivo.strip(), responsavel=responsavel.strip(),
+                providencia=providencia.strip(), prazo=prazo.strftime("%d/%m/%Y") if prazo else "",
                 data=datetime.now(ZoneInfo("America/Sao_Paulo")).strftime(
                     "%d/%m/%Y %H:%M"
                 ),
@@ -408,3 +489,38 @@ def painel(rows):
                 st.text(
                     f"{e['data']} • {e['nome']} • {e['acao']}\nOrigem {e['original'][4]} • Base {e['linha'][1]} • Computado {e['linha'][2]} • Apurado {e['linha'][4]}\n{e['obs']}"
                 )
+
+                st.text("Responsável • "+e.get("responsavel",e["nome"])+" | "+e.get("justificativa","")+" | "+e.get("providencia","")+" "+e.get("prazo",""))
+
+
+def repasses_locais(p,doc,valores):
+    """Não soma um crédito validado ao valor da MSC nem altera a base recebida."""
+    from datetime import date
+    p["_campos_repasses"]=[]
+    p["_eventos_repasses"]={}
+    user=acesso.sessao(st.session_state.get("ticket"))
+    if not user:
+        return doc
+    try:
+        hist=registros(user,p)
+    except Exception:
+        st.warning("Conferência de repasses indisponível. Exibindo a base de origem.")
+        return doc
+    dados=doc.get("repasses") or [(m,None,None,None,None) for m in range(1,p["fim"]+1)]
+    linhas=[]
+    for m,devido,v,dt,dev in dados:
+        if p["inicio"]<=m<=p["fim"]:
+            nome=f"Duodécimo • {m:02d}/{p['ano']}"
+            base=v if v is not None else valores.get(m)
+            campo=monetaria(nome,numero(base) if base is not None else "—")
+            campo[1]=numero(valores[m]) if valores.get(m) is not None else "—"
+            campo[2]=dt.isoformat() if dt else "—"
+            p["_campos_repasses"].append(campo)
+            ev=hist.get(nome,[None])[0]
+            if ev and ev["acao"]!="Desfazer" and ev["origem"]==identidade(campo,""):
+                v=float(quantia(ev["linha"][4]))
+                if ev.get("credito"):
+                    dt=date.fromisoformat(ev["credito"])
+                p["_eventos_repasses"][nome]=ev
+        linhas.append((m,devido,v,dt,dev))
+    return dict(doc,repasses=linhas)

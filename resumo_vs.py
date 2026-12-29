@@ -190,7 +190,7 @@ def organizar(blocos,ano,mes,chave):
     status="conferir valores e datas"
     if "Após o dia 20" in cam[3] or "Repasse insuficiente" in cam[3] or "acima do teto anual" in cam[3]:
         status="indício de irregularidade. Conferir o cronograma e os comprovantes"
-    elif "Datas até o dia 20" in cam[3] and rep[2] and len(rep[2])==mes+1 and all(valor(r[1]) is not None and valor(r[1])==valor(r[4]) and r[5]!="Divergência" for r in rep[2][:-1]):
+    elif "Datas até o dia 20" in cam[3] and rep[2] and len(rep[2])==mes+1 and all(valor(r[1]) is not None and valor(r[1])==valor(r[4]) and not r[5].startswith("Divergência") for r in rep[2][:-1]):
         status="valores e prazos regulares no período"
     fiscal=get("Resultados fiscais")
     rcl=next((r[2] for r in resultado[2] if "corrente líquida" in r[0].lower()),"—")
@@ -305,8 +305,10 @@ def organizar(blocos,ano,mes,chave):
         lista=", ".join(temas[:-1])+" e "+temas[-1] if len(temas)>1 else temas[0]
         conferir.append("Análise prejudicada por falta de confirmação dos dados de "+lista+".")
         acoes.append("Conferir in loco com a Contabilidade do município as receitas vinculadas, os rendimentos e as despesas elegíveis de "+lista+". Registrar os documentos que fundamentam a validação.")
+    if total!="—":
+        conclusao.append(f"Repasses à Câmara acumulados no ano de R$ {total}.")
     if faltou_repasse:
-        conferir.append("Não foi possível confirmar os duodécimos da Câmara.")
+        conferir.append("Não foi possível confirmar os valores devidos ou as datas dos duodécimos da Câmara.")
         acoes.append("Conferir valores e datas dos repasses à Câmara nos extratos e comprovantes do município.")
     divergencia=divergencia_pagamentos(des,ano)
     if divergencia:
@@ -319,7 +321,7 @@ def organizar(blocos,ano,mes,chave):
             conferir.append(aviso)
     if any("Pendência informada em " in a or "Situação a verificar." in a for a in conferir):
         acoes.append("Verificar a manifestação e a baixa de cada alerta no TCE-SP.")
-    conferir.extend(r[1] for r in orig if r[0]=="Conferência local" or "validada no cliente" in r[1].lower())
+    conclusao.extend(r[1] for r in orig if r[0]=="Conferência local" or "validada no cliente" in r[1].lower())
     from parecer_vs import PERGUNTAS
     linhas=[]
     if not riscos and not conferir:

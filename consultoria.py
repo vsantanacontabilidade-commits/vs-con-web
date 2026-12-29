@@ -286,7 +286,7 @@ def avaliar(paginas, comparativo, periodo):
                         )
             elif titulo.startswith("Duodécimos •"):
                 for r in linhas:
-                    if r[-1] == "Divergência":
+                    if r[-1].startswith("Divergência"):
                         alerta(
                             1,
                             "Repasse " + r[0],
@@ -431,6 +431,7 @@ def incluir(p, paginas, titulos, d=None):
     tc = parecer_vs.painel(p)
     import roteiro_vs
     roteiro_vs.aplicar(p,paginas,titulos,d)
+    conferidos.update(verificacao.montar(p,paginas,titulos))
     texto = parecer_vs.minuta(p, paginas, alertas, parecer, tc)
     verificacao.finalizar(paginas,conferidos,texto)
     import preventiva_vs, resumo_vs

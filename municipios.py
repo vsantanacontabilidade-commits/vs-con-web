@@ -1,16 +1,13 @@
-"""Cadastro compartilhado entre o site e a coleta de dados oficiais."""
+"""Cadastro local. Slugs e nomes do TCE-SP, IBGE e SIAFI de municipios-brasileiros."""
+import json
+from pathlib import Path
 
+# https://transparencia.tce.sp.gov.br/api/json/municipios
+# https://github.com/kelvins/municipios-brasileiros/blob/main/csv/municipios.csv
+# Florínea é a grafia do portal para Florínia. A capital não é atendida pelo TCE-SP.
 MUNICIPIOS = {
-    "Araçoiaba da Serra": {
-        "ibge": "3502903",
-        "slug": "aracoiaba-da-serra",
-        "audesp": "6157",
-    },
-    "Capela do Alto": {"ibge": "3510302", "slug": "capela-do-alto", "audesp": "6307"},
-    "Sorocaba": {"ibge": "3552205", "slug": "sorocaba", "audesp": "7145"},
-    "Votorantim": {"ibge": "3557006", "slug": "votorantim", "audesp": "7243"},
-    "Iperó": {"ibge": "3521002", "slug": "ipero", "audesp": "6521"},
-    "Boituva": {"ibge": "3507001", "slug": "boituva", "audesp": "6239"},
-    "Tatuí": {"ibge": "3554003", "slug": "tatui", "audesp": "7181"},
-    "Itapetininga": {"ibge": "3522307", "slug": "itapetininga", "audesp": "6547"},
+    nome: {"ibge": ibge, "slug": slug, "audesp": siafi.lstrip("0")}
+    for nome,ibge,slug,siafi in json.loads(
+        Path(__file__).with_name("cidades_sp.json").read_text(encoding="utf-8")
+    )
 }
