@@ -436,7 +436,7 @@ def incluir(p, paginas, titulos, d=None, caixas=None):
     import roteiro_vs
     roteiro_vs.aplicar(p,paginas,titulos,d)
     conferidos.update(verificacao.montar(p,paginas,titulos))
-    if caixas and p["inicio"]==1:
+    if caixas:
         import liquidez
         pos=titulos.index("Restos a pagar")+1 if "Restos a pagar" in titulos else len(titulos)
         paginas.insert(pos,liquidez.montar(p,paginas,caixas))
