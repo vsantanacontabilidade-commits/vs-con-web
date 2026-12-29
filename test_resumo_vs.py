@@ -1,12 +1,26 @@
 import unittest
-from resumo_vs import valor, media, fmt, fontes, organizar
+from resumo_vs import meses_receita, fontes, organizar
 
 
 class TestResumo(unittest.TestCase):
-    def test_media(self):
-        self.assertEqual(fmt(media(valor("207.211.590,71"),10)), "248.653.908,85")
-        self.assertEqual(fmt(media(valor("100,00"),12)), "100,00")
-        self.assertIsNone(media(valor("—"),10))
+    def test_historico(self):
+        from fechamento import projecoes
+        q=projecoes(10,304209617.41,226597682.33,None,207211590.71,237177700,4.5,45386271.30,2026)
+        self.assertEqual(q[2][0][1:4],["254.640.244,22","207.211.590,71","47.428.653,51"])
+        self.assertIn("Novembro e dezembro de 2025",q[3])
+        self.assertEqual([r[1] for r in q[2][3:]],["-22.659.041,01","-17.276.974,58"])
+        self.assertNotIn("R2",str(q))
+
+    def test_ausencia_e_encerramento(self):
+        from fechamento import projecoes
+        for mes,hist,esperado in [(11,None,"—"),(11,0,"100,00"),(11,10,"110,30"),(12,None,"100,00")]:
+            q=projecoes(mes,None,None,999,100,130,3,hist,2026)
+            self.assertEqual(q[2][0][1],esperado)
+
+    def test_acumulado(self):
+        q=meses_receita(("Movimentos",["Mês","Valor"],[["01","10"],["02","20"],["03","—"],["Total","—"]],""))
+        self.assertEqual(q[2][1][2],"30,00")
+        self.assertEqual(q[2][0][-1],"—")
 
     def test_fontes(self):
         q = ("Fontes",list("ABCDE"),[[k]+[v]*4 for k,v in [

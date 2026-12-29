@@ -59,7 +59,7 @@ def parametros(p, ant, dez):
     )
     if valor is None:
         st.caption(
-            "Sem histórico completo de receita. Aplicada a média mensal do ano atual."
+            "Sem histórico completo de receita. Informe os meses equivalentes para projetar a receita."
         )
         return None
     return (p["taxa_cenario"], valor)
@@ -93,18 +93,6 @@ def cenarios_despesa(mes, dotacao, empenhado, receita):
     return saida
 
 
-def receita_media(realizada, mes):
-    """Retorna parcela restante e fechamento. Arredonda apenas a parcela final."""
-    from decimal import Decimal, ROUND_HALF_UP
-    if not 1 <= mes <= 12:
-        raise ValueError("Mês inválido")
-    if realizada is None:
-        return None, None
-    base = Decimal(str(realizada))
-    futuro = (base * (12 - mes) / mes).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
-    return float(futuro), float(base + futuro)
-
-
 def projecoes(
     mes, dotacao, empenhado, receita, realizada, previsao, taxa, historico, ano
 ):
@@ -118,12 +106,14 @@ def projecoes(
     receitas = []
     if realizada is not None:
         if aberto:
-            origem = "Histórico" if historico is not None else "Média corrigida"
-            receitas = [(f"R1 • {origem}", receita),
-                        ("R2 • Média simples", receita_media(realizada, mes)[1])]
-            base = (f"R$ {fmt(historico)} dos meses equivalentes de {ano-1}"
-                    if historico is not None and ano else "média atual × meses restantes, sem histórico completo")
-            notas.append(f"R1 • {base}, com correção de {fmt(taxa)}%. R2 • Arrecadado ÷ {mes} × {12-mes}, sem correção.")
+            anual = ap.projetar(realizada, historico, taxa, mes)
+            receitas = [("R1 • Histórico corrigido pela inflação", anual)]
+            if anual is None:
+                notas.append("Histórico incompleto. Informe a receita dos meses restantes do ano anterior.")
+            else:
+                meses = ap.MESES[mes:]
+                periodo = meses[0] if len(meses)==1 else meses[0]+(" e " if len(meses)==2 else " a ")+meses[-1]
+                notas.append(f"{periodo.capitalize()} de {ano-1 if ano else 'ano anterior'} • R$ {fmt(historico)} corrigidos em {fmt(taxa)}%.")
         else:
             receitas = [("Arrecadação", realizada)]
         for nome, anual in receitas:
@@ -143,7 +133,7 @@ def projecoes(
         else:
             despesas = despesas[:1]
         for d, (_, novos, total, _) in enumerate(despesas, 1):
-            nome = ("D1 • Dotação" if d == 1 else "D2 • Média empenhada") if aberto else "Empenhos"
+            nome = ("D1 • Dotação atualizada proporcional" if d == 1 else "D2 • Média mensal dos empenhos") if aberto else "Empenhos"
             delta = f.calc(total, dotacao)
             leitura = "Na dotação" if delta == 0 else situacao(delta, "Acima da dotação", "Abaixo da dotação")
             linhas.append([nome, fmt(total), fmt(empenhado), fmt(novos), leitura])
@@ -155,7 +145,7 @@ def projecoes(
         for r, (_, anual) in enumerate(receitas, 1):
             for d, (_, novos, total, _) in enumerate(despesas, 1):
                 saldo = f.calc(anual, total)
-                nome = f"Resultado • R{r} - D{d}" if aberto else "Resultado"
+                nome = ("Resultado • dotação proporcional" if d == 1 else "Resultado • média dos empenhos") if aberto else "Resultado"
                 linhas.append([nome, fmt(saldo), fmt(atual), fmt(f.calc(saldo, atual)),
                                situacao(saldo, "Superávit", "Déficit")])
     if not linhas:
@@ -187,7 +177,7 @@ def quadro(p, atual, ant, dez, cenario, saldos):
     if pre is None:
         pre = saldos.get("Total - Atualizada")
     base = f.calc(rec(b), rec(a))
-    geral = ap.projetar(r, cenario[1], taxa, m) if cenario else an.anual(r, m, taxa)
+    geral = ap.projetar(r, cenario[1], taxa, m) if cenario else ap.projetar(r, None, taxa, m)
     tes = dict(p, filtro_fonte=("Fonte de recurso", "01"))
     tabela = an.filtrar(tes, "rec")
     orc = an.soma_cent(tabela, orcamento.RECEITA[1]) if tabela is not None else None
@@ -195,8 +185,8 @@ def quadro(p, atual, ant, dez, cenario, saldos):
     if t is None:
         t = consultoria.movimentos(tes).get("Receita arrecadada")
     resto = faltantes(tes).get("Receita arrecadada")
-    sazonal = cenario is not None and resto is not None
-    total = ap.projetar(t, resto, taxa, m) if sazonal else an.anual(t, m, taxa)
+    sazonal = resto is not None
+    total = ap.projetar(t, resto, taxa, m) if sazonal else ap.projetar(t, None, taxa, m)
     import tcesp
 
     antes = None
@@ -254,11 +244,9 @@ def quadro(p, atual, ant, dez, cenario, saldos):
     nota = (
         "Exercício encerrado."
         if m == 12
-        else f"{12-m} meses restantes • correção de {fmt(taxa)}% só sobre o período futuro. Geral pela "
-        + ("base histórica selecionada" if cenario else "média mensal")
-        + ". Fonte 01 pela "
-        + ("arrecadação histórica" if sazonal else "média mensal")
-        + "."
+        else f"Correção de {fmt(taxa)}% somente nos meses restantes do exercício anterior."
+        + (" Sem histórico geral completo." if not cenario else "")
+        + (" Sem histórico completo da Fonte 01." if not sazonal else "")
     )
     if orc_ant is not None or orc_atual is not None:
         nota += " Previsão da Fonte 01 complementada pelo usuário."

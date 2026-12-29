@@ -491,7 +491,7 @@ def quadros(
     pr = (
         ap.projetar(rec, historico, taxa, b * 2)
         if historico is not None
-        else an.anual(rec, b * 2, taxa)
+        else rec if b == 6 else None
     )
     q7 = fechamento.projecoes(2 * b, dot, emp, pr, rec, previsao, taxa, historico, ano)
     return [[q1, q2, q3, q4], [q5, q6, q7]]
@@ -739,6 +739,10 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             elif cols[0] in ("Indicador", "Tipo", "Controle"):
                 larguras[0] = 1.6
                 larguras[-1] = 1.45
+            if titulo.startswith("Movimentos mensais") and len(cols) in (4,6):
+                larguras = [0.65,1,1,1] if len(cols)==4 else [0.55,1,1.1]*2
+            if titulo.startswith(("Projeção da despesa","Projeção da receita")) and len(cols)==5:
+                larguras = [1.88,1,1,1,1.38]
             passo = (w - 62) / sum(larguras)
             for j, row in enumerate([cols] + rows):
                 doc.setFillColor(
@@ -747,7 +751,10 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
                 doc.rect(31, y - altura, w - 62, altura, fill=1, stroke=0)
                 x = 31
                 for k, (s, t) in enumerate(zip(row, larguras)):
-                    right = (k != 0 or cols[0] == "Fixada") and cols[-1] not in (
+                    if k == 3 and cols[0] == "Mês" and len(cols) == 6:
+                        doc.setStrokeColor(HexColor("#ABC4D4"))
+                        doc.line(x, y, x, y-altura)
+                    right = (k != 0 or cols[0] == "Fixada") and not (cols[k].startswith("Mês")) and cols[-1] not in (
                         "Método",
                         "Análise",
                         "Providência",
@@ -1023,7 +1030,7 @@ def relatorio_municipal(p, d, g, ref, leg, saldos, cenario, documentos):
     prevista = (
         ap.projetar(rec, cenario[1], cenario[0], 2 * b)
         if cenario and b < 6
-        else an.anual(rec, 2 * b, taxa)
+        else rec if b == 6 else None
     )
     paginas.append(
         [
@@ -1613,7 +1620,10 @@ def recortar(p):
         if completo:
             for nome, v in valores.items():
                 if v is not None:
-                    proj[nome] = f.proj(v, Decimal(fim) / 2)
+                    if nome == "Receita arrecadada":
+                        proj[nome] = v if fim == 12 else None  # chave indica cobertura, projeção exige histórico
+                    else:
+                        proj[nome] = f.proj(v, Decimal(fim) / 2)
     if p.get("msc_mensal") is not None and inicio == 1:
         mensal.update(p["msc_mensal"])
         notas = ["Saldos acumulados da MSC no recorte selecionado ou da planilha informada."] + [
@@ -1643,7 +1653,7 @@ def analise_recorte(p, municipal=None, referencia=None):
         proj[nomes[0]] = (
             ap.projetar(v[nomes[0]], base_hist, taxa, p["fim"])
             if base_hist is not None
-            else an.anual(v[nomes[0]], p["fim"], taxa)
+            else v[nomes[0]] if p["fim"] == 12 else None
         )
     if perfil == "Câmara":
         v.pop(nomes[0], None)
@@ -1703,7 +1713,7 @@ def analise_recorte(p, municipal=None, referencia=None):
         calculo = subtracao(v.get(x), v.get(y)) if atual is not None else "—"
         saldos.append([nome, calculo, fmt(atual), ler(atual), fmt(futuro), ler(futuro)])
     obs = (
-        "Despesa pela média mensal executada. Receita pelos meses equivalentes corrigidos ou, sem histórico, pela média corrigida."
+        "Despesa pela média mensal executada. Receita pelos meses equivalentes corrigidos do ano anterior. Sem histórico, a receita projetada fica pendente."
         if p["fim"] < 12
         else "Em dezembro a última coluna mostra o realizado desde janeiro, se completo."
     )

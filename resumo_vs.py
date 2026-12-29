@@ -19,10 +19,6 @@ def fmt(x):
     return f"{x.quantize(D('.01'),ROUND_HALF_UP):,.2f}".translate(str.maketrans(",.",".,"))
 
 
-def media(x, mes):
-    return None if x is None else (x*12/mes).quantize(D(".01"),ROUND_HALF_UP)
-
-
 def saldo(x, y):
     return None if None in (x,y) else x-y
 
@@ -50,6 +46,23 @@ def fontes(q):
     return t,c,dados+[rows[-1]],"Outras reúne as demais fontes informadas." if "Outras" in grupos else ""
 
 
+def meses_receita(q):
+    titulo, cols, rows, nota = q
+    if not rows or not rows[-1][0].startswith("Total") or len(cols)!=2:
+        return q
+    dados = []
+    soma = D(0)
+    for rotulo, s in rows[:-1]:
+        x = valor(s)
+        soma = None if x is None or soma is None else soma+x
+        dados.append([rotulo,s,fmt(soma)])
+    if len(dados)<2:
+        return q
+    n = (len(dados)+1)//2
+    pares = [a+b for a,b in zip(dados[:n],dados[n:]+[["","",""]])]
+    return (titulo,["Mês","No mês","Acumulado","Mês ","No mês ","Acumulado "],pares,"")
+
+
 def organizar(blocos,ano,mes,chave):
     qs=[q for pg in blocos.values() for q in pg]
     def get(prefixo):
@@ -60,7 +73,7 @@ def organizar(blocos,ano,mes,chave):
         return blocos
     saida={}
     proj=get("Projeções para")
-    cen=[r for r in proj[2] if r[0].startswith(("R1 ","R2 "))]
+    cen=[r for r in proj[2] if r[0].startswith("R1 ")]
     gastos=[r for r in proj[2] if r[0].startswith(("D1 ","D2 "))]
     compar=get("Excesso ou frustração")
     resultado=get("Resultados acumulados")
@@ -68,16 +81,10 @@ def organizar(blocos,ano,mes,chave):
     def add(tema,frase):
         linhas.append([tema,frase])
     add("Assunto",f"Análise técnica de {MESES[mes-1]} de {ano} • acumulado de janeiro a {MESES[mes-1]}.")
-    t,c,rows,n=rec[0]
-    rec[0]=(t,c,rows,proj[3].split(" R2 •")[0]+" R2 usa a média mensal do exercício." if cen else n)
-    t,c,rows,n=rec[1]
-    if rows and len(c)==5 and rows[-1][0].startswith("Total") and mes<12:
-        a,b,x,y=map(valor,rows[-1][1:])
-        u,v=media(b,mes),media(y,mes)
-        if "parcial" not in n.lower():
-            rec[1]=(t,c,rows+[["Projeção por média",fmt(a),fmt(u),fmt(x),fmt(v)],
-            ["Desvio projetado (+/−)","—",fmt(saldo(u,a)),"—",fmt(saldo(v,x))]],
-            "Estimativa de cada exercício pela média dos meses decorridos. "+("Valores brutos antes das deduções do Fundeb." if "brutas" in n else ""))
+    rec[0]=meses_receita(rec[0])
+    if "brutas" in rec[1][3]:
+        rec[1]=(*rec[1][:3],"Valores brutos antes das deduções do Fundeb.")
+    prev=None
     t,c,rows,n=rec[2]
     if rows and len(c)==5 and rows[-1][0].startswith("Total"):
         prev=valor(rows[-1][2])
@@ -90,12 +97,16 @@ def organizar(blocos,ano,mes,chave):
             add("Execução e cenários",texto)
         else:
             texto="Sem base para comparar a arrecadação com a previsão do período."
-        extra=[]
-        for r in cen:
-            delta=saldo(valor(r[1]),prev)
-            extra.append([r[0].split(" •")[0]+" até 31/12","—",fmt(prev),r[1],leitura(delta)+" "+fmt(abs(delta) if delta is not None else None)])
-        rec[2]=(t,[*c[:-1],"Execução ou desvio (R$)"],rows+extra,texto)
-    saida["Receitas"]=rec[:3]
+        rec[2]=(t,c,rows,texto)
+    if cen:
+        r=cen[0]
+        diferenca=saldo(valor(r[1]),prev)
+        colunas=["Método","Arrecadado","A arrecadar","Até 31/12","Desvio da previsão"]
+        desvio=leitura(diferenca)+(" "+fmt(abs(diferenca)) if diferenca is not None else "")
+        base=proj[3].split(". ")[0].rstrip(".")+"."
+        base += " R2 • Média mensal da receita não utilizada na projeção."
+        rec.insert(1,("Projeção da receita",colunas,[[r[0],r[2],r[3],r[1],desvio]],base))
+    saida["Receitas"]=rec
     t,c,rows,n=des[2]
     if rows and len(c)==6 and rows[-1][0].startswith("Total"):
         fix=valor(rows[-1][1])
@@ -107,9 +118,12 @@ def organizar(blocos,ano,mes,chave):
             dif=saldo(vals[-1],valor(des[0][2][-1][-1]))
             if dif:
                 des[0]=(*des[0][:3],f"Conferir a diferença de R$ {fmt(abs(dif))} entre os pagamentos mensais e o total por natureza.")
+    anual=valor(cen[0][1]) if cen else None
     if gastos:
-        des.insert(2,("Projeção da despesa",["Cenário","Empenhado","Meses restantes","Até 31/12"],
-                   [[r[0],r[2],r[3],r[1]] for r in gastos],"D1 usa a dotação atualizada dividida por 12. D2 usa a média mensal dos empenhos."))
+        saldos=[saldo(anual,valor(r[1])) for r in gastos]
+        des.insert(1,("Projeção da despesa",["Método","Empenhado","A empenhar","Até 31/12","Receita − despesa"],
+                   [[r[0],r[2],r[3],r[1],fmt(x)] for r,x in zip(gastos,saldos)],
+                   "Para estimar os novos empenhos, multiplique a dotação atualizada ÷ 12 ou a média dos empenhos pelos meses restantes."))
     saida["Despesas"]=des
     grupo=[fontes(q) for q in blocos.get("Despesas por fonte",[]) if q[2] and q[2][0][0]!="Sem abertura"]
     rp=get("Restos a pagar do Executivo")
@@ -129,17 +143,20 @@ def organizar(blocos,ano,mes,chave):
     res=[r for r in resultado[2] if "empenhada" in r[0] or "liquidada" in r[0]]
     if res:
         ind.append(("Resultados acumulados",resultado[1],res,""))
-        for r in res:
-            if valor(r[2]) is not None:
-                add("Execução e cenários",f"{r[0]} • {r[3].lower()} de R$ {fmt(abs(valor(r[2])))}.")
-    previstos=[valor(r[1]) for r in proj[2] if r[0].startswith("Resultado •")]
-    if not previstos and len(cen)==len(gastos)==2:
-        previstos=[saldo(valor(x[1]),valor(y[1])) for x in cen for y in gastos]
-    if len(previstos)==4 and None not in previstos:
-        if max(previstos)<0:
-            add("Execução e cenários",f"Os quatro cenários indicam déficit entre R$ {fmt(-max(previstos))} e R$ {fmt(-min(previstos))} em dezembro.")
-        else:
-            add("Execução e cenários",f"Saldo projetado em dezembro entre R$ {fmt(min(previstos))} e R$ {fmt(max(previstos))}.")
+        trechos=[f"{r[3]} de R$ {fmt(abs(valor(r[2])))} pela despesa {r[0].split()[-1]}" for r in res if valor(r[2]) is not None]
+        if trechos:
+            add("Execução e cenários",". ".join(trechos)+".")
+    previstos=[]
+    if cen and anual is None:
+        add("Execução e cenários","Projeção pendente. Conferir os meses equivalentes do ano anterior.")
+    elif cen:
+        add("Execução e cenários",f"R1 • Histórico corrigido pela inflação • R$ {cen[0][3]} a arrecadar e R$ {cen[0][1]} até 31/12.")
+        for g in gastos:
+            x=saldo(anual,valor(g[1]))
+            previstos.append(x)
+            if x is not None:
+                leitura_saldo="déficit" if x<0 else "superávit" if x>0 else "equilíbrio"
+                add("Execução e cenários",f"{g[0]} • {leitura_saldo} projetado de R$ {fmt(abs(x))}.")
     cam=get("Câmara • duodécimos")
     rep=get("Duodécimos •")
     total=next((r[4] for r in rep[2] if r[0]=="Acumulado"),"—")
@@ -181,9 +198,13 @@ def organizar(blocos,ano,mes,chave):
         linhas.extend(r for r in parecer[0][2] if r[0]=="Conferência local")
         if pend:
             add("A conferir","Confirmar os valores de "+", ".join(pend).replace(" • ", " – ")+".")
-        if any(len(r)>3 and valor(r[3]) is not None and valor(r[3])<0 and "Primário" in r[0] for r in fiscal[2]):
-            add("Recomendações","Atualizar a projeção do resultado primário e comparar o fechamento com a meta da LDO.")
-        if any(r[3]=="Déficit" for r in res) or any(v is not None and v<0 for v in previstos):
+        primario=any(len(r)>3 and valor(r[3]) is not None and valor(r[3])<0 and "Primário" in r[0] for r in fiscal[2])
+        deficit=any(r[3]=="Déficit" for r in res) or any(v is not None and v<0 for v in previstos)
+        if primario and deficit:
+            add("Recomendações","Rever os empenhos a liquidar, adequar novos gastos à arrecadação e comparar a projeção do primário com a meta da LDO.")
+        elif primario:
+            add("Recomendações","Comparar a projeção do resultado primário com a meta da LDO.")
+        elif deficit:
             add("Recomendações","Revisar os empenhos a liquidar e ajustar novos compromissos à receita esperada até dezembro.")
         for r in lim[2]:
             if any(s in r[5] for s in ("Abaixo do mínimo","Acima do máximo","Prudencial","Alerta")):

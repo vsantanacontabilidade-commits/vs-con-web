@@ -365,7 +365,7 @@ def receita_projetada(linhas, fim, taxa, historico=None):
                 continue
             futuro = ap.projetar(valor, historico[1], historico[0], fim)
         else:
-            futuro = anual(valor, fim, taxa)
+            futuro = valor if fim == 12 else None
         adicional = f.calc(futuro, valor)
         rows.append([nome, fmt(valor), str(12 - fim), fmt(adicional), fmt(futuro)])
     nota = (
@@ -374,7 +374,7 @@ def receita_projetada(linhas, fim, taxa, historico=None):
             + fmt(historico[0])
             + "%."
             if historico
-            else f"Acumulado + média mensal × meses restantes × (1 + {fmt(taxa)}%). Taxa do cenário conforme IPCA. Sem correção dos meses realizados."
+            else "Projeção pendente. Faltam os mesmos meses do ano anterior."
         )
         if fim < 12
         else "Exercício encerrado. Valores realizados."
@@ -521,7 +521,7 @@ def metodologia():
             ],
             [
                 "Receita projetada",
-                "Acumulado + receita dos meses em aberto do ano anterior corrigida. Sem histórico, usa a média mensal corrigida.",
+                "Acumulado + receita dos meses em aberto do ano anterior corrigida. Sem histórico, a projeção fica pendente.",
             ],
             [
                 "Cenários de despesa",

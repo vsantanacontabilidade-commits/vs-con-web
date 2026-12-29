@@ -299,7 +299,7 @@ def relatorio(p, k):
         emp = valores[chave] if k == "pdes" else None
         hist = fechamento.faltantes(p).get(chave) if rec is not None and mes < 12 else None
         anual = (fechamento.ap.projetar(rec, hist, taxa, mes) if hist is not None
-                 else analises.anual(rec, mes, taxa))
+                 else rec if mes == 12 else None)
         nome, cols, rows, nota = fechamento.projecoes(
             mes, valores.get("Dotação atualizada") if emp is not None else None, emp,
             anual, rec, valores.get("Previsão atualizada"), taxa, hist, p["ano"])
@@ -383,9 +383,9 @@ def relatorio(p, k):
             else:
                 rec = hist = None
             anual = (fechamento.ap.projetar(rec, hist, taxa, p["fim"]) if hist is not None
-                     else analises.anual(rec, p["fim"], taxa))
+                     else None)
             _, cols, rows, _ = fechamento.projecoes(
                 p["fim"], dot, emp, anual, rec, prev, taxa, hist, p["ano"])
             blocos.append(("Projeções por método • " + nome, pd.DataFrame(rows, columns=cols)))
-        nota += " R2 usa a média do ano sem inflação. D1 usa a dotação mensal e D2 a média empenhada."
+        nota += " A receita usa os meses equivalentes do ano anterior corrigidos pela inflação. A despesa usa a dotação proporcional ou a média dos empenhos."
     return "Simulação gerencial • " + p.get("orgao", "Município"), nota, blocos
