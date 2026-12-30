@@ -54,6 +54,9 @@ def conferir(qs, ano):
                         anotar(t,r[0],"Arrecadação acima da previsão anual em R$ "+fmt(real-prev)+". Verificar se há ingresso não recorrente.")
             if t.startswith(("Despesas por natureza","Despesas por fonte •")) and len(c)>=5:
                 for r in rs:
+                    if len(r)<5:
+                        anotar(t,"Estágios","Linha de despesa incompleta.","Incompleta")
+                        continue
                     dot,emp,liq,pago=map(valor,r[-4:])
                     if None in (dot,emp,liq,pago):
                         continue
@@ -140,7 +143,7 @@ def painel(p,qs,tc=None):
     itens=conferir(qs,p["ano"])
     acompanhamento(p,qs,tc,itens)
     with st.expander("Conferências e origem dos dados"):
-        st.caption(f"{p['mun_nome']} • {p.get('orgao') or 'Município consolidado'} • {' '.join(p.get('filtro_fonte') or ['Todas as fontes'])} • {p['inicio']:02d} a {p['fim']:02d}/{p['ano']}. A conferência aritmética não valida a classificação contábil.")
+        st.caption(f"{p['mun_nome']} - {p.get('orgao') or 'Município consolidado'} - {' '.join(p.get('filtro_fonte') or ['Todas as fontes'])} - {p['inicio']:02d} a {p['fim']:02d}/{p['ano']}. A conferência aritmética não valida a classificação contábil.")
         if itens:
             st.dataframe(sorted(itens,key=lambda x:x["Situação"]=="Confere"),hide_index=True,use_container_width=True)
         memoria=[]
@@ -259,7 +262,7 @@ def acompanhamento(p,qs,tc,itens):
             hist=pd.DataFrame([r for r in tc[2] if len(r)==6 and r[0]!="—"],columns=tc[1])
             if not hist.empty:
                 st.dataframe(pd.crosstab(hist.iloc[:,0],hist.iloc[:,4]),use_container_width=True)
-        chave=str((p["ibge"],p["ano"],p.get("orgao"),p.get("filtro_fonte")))
+        chave=str((p["ibge"],p["ano"],p.get("inicio",1),p["fim"],p.get("orgao"),p.get("filtro_fonte")))
         st.write("Impacto de contratação ou reajuste")
         poderes=[r for t,_,rs,_ in qs if t.startswith(("Limites e aplicações","Pessoal do Legislativo")) for r in rs if len(r)==6 and r[0] in ("Pessoal • Executivo","Pessoal • Legislativo") and valor(r[1]) and valor(r[2]) is not None]
         import tcesp
