@@ -638,6 +638,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
     verde = "#086B62"
 
     def texto(x, y, s, tam=10, cor=azul, negrito=False, direita=False, largura=None):
+        s = str(s).replace("Tesouro • 01 + 91","Tesouro (01 + 91)").replace("•","-").replace("·","-")
         fonte = "Helvetica-Bold" if negrito else "Helvetica"
         if largura:
             tam = min(tam, tam * largura / max(1, doc.stringWidth(s, fonte, tam)))
@@ -714,6 +715,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         doc.line(31,y+18,w-31,y+18)
         if secao == SECAO_PARECER:
             for (estilo, linha), espaco in zip(quadros_pagina, avancos_parecer(quadros_pagina)):
+                linha = linha.replace("•","-").replace("·","-")
                 y -= espaco
                 if estilo == "assinatura":
                     doc.setFont("Helvetica-Bold", 11)
@@ -1159,7 +1161,7 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         linhas = preventivo[1][2]
         if linhas[0][0] != "Acompanhamento":
             principal = linhas[0]
-            st.warning(f"{principal[0]} • {principal[1]}. {principal[2]}")
+            st.warning(f"{principal[0]} - {principal[1]}. {principal[2]}".replace("•","-"))
         else:
             st.caption(
                 "Nenhum alerta nos testes aplicáveis. Consulte o parecer para conferir o escopo."
@@ -1271,6 +1273,17 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         from capacidade_vs import integrar
         integrar(st, exportar, opcoes, recorte or {}, ano, (recorte or {}).get("fim",2*b),
                  ibge, SECAO_PARECER, selecao)
+    aviso_corte=(recorte or {}).get("aviso_corte")
+    if aviso_corte:
+        if SECAO_PARECER in exportar:
+            from parecer_vs import PERGUNTAS
+            t,c,rs,n=exportar[SECAO_PARECER][0]
+            tema=rs[0][0] if rs and rs[0][0]=="Assunto" else PERGUNTAS[0]
+            exportar[SECAO_PARECER]=[(t,c,[[tema,aviso_corte],*rs],n)]
+        primeira=next((pg for nome_pg,pg in exportar.items() if nome_pg!=SECAO_PARECER and pg),None)
+        if primeira:
+            t,c,rs,n=primeira[0]
+            primeira[0]=(t,c,rs,aviso_corte+" "+n)
     dados = pdf(
         nome, ano, b, list(exportar.values()), recorte=recorte, secoes=list(exportar)
     )
@@ -1291,11 +1304,13 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
             f"VS_{arquivo}_{ibge}_{ano}_{(recorte or {}).get('fim',2*b):02d}.pdf",
             "Consulta",
         )
+    def limpar(s):
+        return str(s).replace("Tesouro • 01 + 91","Tesouro (01 + 91)").replace("•","-").replace("·","-")
     with st.container(key="quadros"):
         for i, (secao, pagina) in enumerate(exportar.items()):
             if secao == SECAO_PARECER:
                 st.divider()
-                st.subheader(secao)
+                st.subheader(limpar(secao))
                 anterior = None
                 from html import escape
                 from parecer_vs import paragrafos
@@ -1315,36 +1330,83 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                         st.markdown(f'<p style="text-align:justify;line-height:1.5">{corpo}</p>',unsafe_allow_html=True)
                     anterior = tema
                 continue
-            with st.expander(secao, expanded=i == 0 or secao == "Metodologia"):
+            with st.expander(limpar(secao), expanded=i == 0 or secao == "Metodologia"):
                 for titulo, cols, rows, nota in pagina:
                     st.markdown("#### " + titulo_exibicao(titulo))
-                    st.table(pd.DataFrame(rows, columns=cols), hide_index=True)
+                    st.table(pd.DataFrame([[limpar(v) for v in r] for r in rows], columns=list(map(limpar,cols))), hide_index=True)
                     if nota:
-                        st.caption(nota)
+                        st.caption(limpar(nota))
 
 
 
-def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
+def periodo_disponivel(p):
+    """Não misturar saldos de cortes distintos nem imputar zero a meses ausentes."""
+    import fontes_recurso as fr
+    fim = p["fim"]
+    if p.get("inicio",1)!=1 or p.get("quadros") or p.get("anexos") or p.get("locais"):
+        return fim
+    if not p.get("orgao") and not p.get("filtro_fonte"):
+        rreo=p.get("df_rreo")
+        if rreo is not None and not rreo.empty and fim%2==0 and not f.anexo(rreo,1).empty:
+            return fim
+        if matriz.recorte(p,fim) is not None:
+            return fim
+    conjuntos=[]
+    for tipo in tcesp.TIPOS:
+        if tipo=="receitas" and tcesp.categoria(p.get("orgao") or "")=="Câmara":
+            continue
+        df=tcesp.movimentos(p,tipo)
+        if df.empty:
+            continue
+        if p.get("filtro_fonte"):
+            campo,codigo=p["filtro_fonte"]
+            df=df.loc[fr.codigos(df,fr.CAMPOS[campo]).eq(codigo)]
+        if not df.empty:
+            conjuntos.append(set(df.competencia))
+    if not conjuntos:
+        return fim
+    for m in range(1,fim+1):
+        if any(f"{m:02d}/{p['ano']}" not in meses for meses in conjuntos):
+            # Uma ausência interna pode significar mês sem movimentos do órgão.
+            # Não descarte competências posteriores efetivamente recebidas.
+            if any(any(f"{j:02d}/{p['ano']}" in serie for j in range(m+1,fim+1))
+                   for serie in conjuntos if f"{m:02d}/{p['ano']}" not in serie):
+                return fim
+            return m-1 if m>1 else fim
+    return fim
+
+
+def ajustar_periodo(p):
+    fim=periodo_disponivel(p)
+    if fim==p["fim"]:
+        return p
+    aviso=(f"Consulta até {p['fim']:02d}/{p['ano']}. Execução de janeiro a {fim:02d}/{p['ano']}. "
+           f"Sem série mensal contínua a partir de {fim+1:02d}/{p['ano']}. "
+           "Os valores posteriores ao corte não integram o realizado.")
+    st.info(aviso)
+    q=dict(p,fim=fim,bimestre=(fim+1)//2,periodo=(fim+1)//2,aviso_corte=aviso)
+    for k in ("ref_gerencial","caixa","rubricas","msc_mensal","rcl_tce","rcl_origem","orcamentos_tesouro","meta_periodo"):
+        q.pop(k,None)
+    for k in ("df_rreo","df_rgf_e","df_rgf_l"):
+        q[k]=pd.DataFrame()
+    return q
+
+
+def corte_mensal(ano, periodo_col):
     hoje = date.today()
-    padrao = 6 if ano < hoje.year else max(1, (hoje.month - 1) // 2)
     ss = st.session_state
-    corte = ss.get("ate_mes")
-    if ss.get("ano_corte") == ano and corte and corte % 2 == 0:
-        padrao = corte // 2
-    b = periodo_col.selectbox(
-        "Acumulado até",
-        list(range(1, 7)),
-        index=padrao - 1,
-        format_func=lambda x: [
-            "Fevereiro",
-            "Abril",
-            "Junho",
-            "Agosto",
-            "Outubro",
-            "Dezembro",
-        ][x - 1],
-        key=f"ger_b_{ano}",
+    padrao = 12 if ano < hoje.year else max(1, hoje.month - 1)
+    if ss.get("ano_corte")==ano and ss.get("ate_mes") in range(1,13):
+        padrao=ss.ate_mes
+    return periodo_col.selectbox(
+        "Acumulado até", list(range(1,13)), index=padrao-1,
+        format_func=lambda m: tcesp.MESES[m-1].capitalize(), key=f"ger_mes_{ano}"
     )
+
+
+def tela(nome, ibge, ano, slug, periodo_col, buscar_col, mes, mensal=None):
+    ss = st.session_state
+    b = mes // 2
     ss.ano_corte, ss.de_mes, ss.ate_mes = ano, 1, 2 * b
     chave = (ibge, ano, b)
     ctx = f"{ibge} / {ano} / B{b}"
@@ -1424,6 +1486,26 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
         )
     if not ativo:
         return
+    pack=ss.pack
+    retorno=ss.retorno_fiscal
+    if "busca_portal" not in ss and periodo_disponivel(pack)<mes:
+        # Procurar saldos acumulados da data solicitada antes de recuar.
+        pack=ajustar_periodo(matriz.carregar(pack))
+        if pack["fim"]!=mes:
+            if pack["fim"]%2:
+                if mensal is None:
+                    return
+                return mensal(pack)
+            b=pack["fim"]//2
+            retorno=consultar(ibge,ano,b)
+            pack["df_rreo"]=retorno[0]
+            if ss.pack.get("rcl_tce") is not None:
+                tab=ss.pack["rcl_tce"]
+                if isinstance(tab,pd.DataFrame) and "Competência" in tab:
+                    meses={f"{i:02d}/{ano}" for i in range(1,pack["fim"]+1)}
+                    pack["rcl_tce"]=tab.loc[tab["Competência"].isin(meses)].copy()
+                    pack["rcl_origem"]=ss.pack.get("rcl_origem","TCE-SP")
+            pack=matriz.carregar(pack)
     st.subheader(f"{nome} - até {2*b:02d}/{ano}", anchor=False)
     st.caption(
         "Valores em reais. Orçamento consolidado, pessoal por Poder e restos a pagar do Executivo."
@@ -1481,20 +1563,20 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
             )
         import orcamento
 
-        orcamento.entrada(ss.pack)
-        ss.pack["taxa_cenario"], ss.pack["meta_periodo"] = an.parametros(ss.pack)
-        ant, dez = fechamento.anteriores(ss.pack)
-        cenario = fechamento.parametros(coleta.com_historico(ss.pack), ant, dez)
+        orcamento.entrada(pack)
+        pack["taxa_cenario"], pack["meta_periodo"] = an.parametros(pack)
+        ant, dez = fechamento.anteriores(pack)
+        cenario = fechamento.parametros(coleta.com_historico(pack), ant, dez)
         with st.popover("Saldos para a projeção financeira"):
             st.caption(
                 "Informe saldos líquidos da mesma data e abrangência. Use zero apenas se confirmado."
             )
-            caixas = fechamento.caixa(ss.pack)
+            caixas = fechamento.caixa(pack)
         with st.popover("Orçamento da Fonte 01"):
             st.caption(
                 "Informe a previsão atualizada do Tesouro se precisar complementar a planilha. O valor digitado tem prioridade."
             )
-            ss.pack["orcamentos_tesouro"] = [
+            pack["orcamentos_tesouro"] = [
                 st.number_input(
                     f"Orçamento {y} (R$)",
                     value=None,
@@ -1506,18 +1588,19 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
             ]
 
     ss.base_gerencial = (ibge, ano, b, saldos)
-    d, g, ref, leg = ss.retorno_fiscal
-    visao = coleta.com_historico(ss.pack)
-    db.exibir_origem(visao, d, g, leg, ss.pack.get("rcl_tce"))
+    d, g, ref, leg = retorno
+    visao = coleta.com_historico(pack)
+    db.exibir_origem(visao, d, g, leg, pack.get("rcl_tce"))
     if d.empty:
         st.warning(
             "RREO indisponível. A execução usa a MSC da competência, séries completas do TCE-SP ou saldos conferidos."
         )
-    if not ss.pack["tcesp"]["partes"] and "busca_portal" not in ss:
+    if not pack["tcesp"]["partes"] and "busca_portal" not in ss:
         st.warning(
             "Sem movimentos do TCE-SP. Confira as declarações disponíveis ou importe os arquivos do município."
         )
-    visao = matriz.carregar(visao)
+    if not visao.get("matriz"):
+        visao = matriz.carregar(visao)
     msc = complementar_saldos(visao, saldos)
     calculo = completar_execucao(visao,msc)
     evolucao(visao)
@@ -1552,7 +1635,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
             [
                 "Receita até 31/12" if b == 6 else "Receita projetada",
                 "Excesso (+) ou frustração (-)",
-                "Repasses à Câmara • acumulado",
+                "Repasses acumulados à Câmara",
             ],
             [fmt(geral), memoria[2][-1][1], paginas[-2][0][2][-1][4]],
         ):
@@ -1565,7 +1648,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col):
     titulos.insert(0, "Movimentos mensais e receitas identificadas")
     matriz.complementar(visao, d, paginas, titulos)
     consultoria.incluir(visao, paginas, titulos, d, caixas)
-    emitir(nome, ibge, ano, b, paginas, titulos)
+    emitir(nome, ibge, ano, b, paginas, titulos, visao if visao.get("aviso_corte") else None)
     st.caption(
         "Traço indica dado indisponível. Valores parciais não certificam o fechamento anual."
     )
@@ -1903,7 +1986,8 @@ def analise_recorte(p, municipal=None, referencia=None):
                             + " Valores consolidados de todas as fontes. "
                             + metas[3],
                         ),
-                        limites,
+                        (("Referência bimestral de limites",*limites[1:3],referencia+" "+limites[3])
+                         if p["fim"]%2 else limites),
                     ]
                 )
     return paginas
