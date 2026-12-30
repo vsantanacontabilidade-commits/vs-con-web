@@ -462,6 +462,11 @@ def resumo_des(p, df):
                     v if v is not None else an.soma_cent(desp, c)
                     for v, c in zip(valores, matriz.COLS[1:])
                 ]
+    if p["inicio"]==1 and any(v is None for v in valores):
+        dados,_,ok,_ = recortar(p)
+        for i,k in enumerate(("Dotação atualizada","Empenhada","Liquidada","Paga")):
+            if valores[i] is None and (i==0 or k in ok):
+                valores[i]=dados.get(k)
     return [str(p["ano"]), *map(an.fmt, valores)]
 
 
@@ -587,11 +592,14 @@ def natureza_padrao(p,k,nat):
             base=an.por_grupo(p,k,classificar)[1]
             detalhe={r[0]:r for r in base[2]} if base else {}
             for i,etapa in enumerate(etapas,3):
-                if etapa not in cobertura or "Outras ou sem código" in detalhe or not all(linhas[x][i]=="—" for x in nomes):
+                if etapa not in cobertura or not all(linhas[x][i]=="—" for x in nomes):
                     continue
                 t=valor(detalhe["Total recebido"][i]) if detalhe else None
                 if t is None or valor(linhas[total][i]) not in (None,t):
                     continue
+                if "Outras ou sem código" in detalhe and "Outras ou sem código" not in nomes:
+                    nomes.append("Outras ou sem código")
+                    linhas["Outras ou sem código"]=["Outras ou sem código"]+["—"]*n
                 for x in nomes:
                     if x in detalhe:
                         linhas[x][i]=detalhe[x][i]
@@ -663,7 +671,7 @@ def organizar(p, pares, d, ant, prev, doc):
                     ["Exercício", *DES],
                     dados,
                     (
-                        "RREO • mesmo período. MSC quando o RREO não informar o valor."
+                        "Mesmo período nos dois exercícios. RREO, MSC e movimentos completos do TCE-SP ou balancete, conforme disponibilidade."
                         if d is not None
                         else "Mesmo recorte nos dois anos. Balancete, TCE-SP ou MSC quando disponível."
                     ),
