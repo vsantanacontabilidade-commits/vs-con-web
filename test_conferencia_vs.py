@@ -25,7 +25,7 @@ class Conferencia(unittest.TestCase):
             self.assertEqual(v["Empenhada"],m)
             self.assertEqual(v["Receita arrecadada"],m)
         p=self.base([1,3])
-        self.assertEqual(g.periodo_disponivel(p),12)
+        self.assertEqual(g.periodo_disponivel(p),1)
         self.assertNotIn("Empenhada",g.recortar(p)[2])
 
     def test_fonte_e_orgao(self):
@@ -121,6 +121,45 @@ class Buscas(unittest.TestCase):
             self.assertEqual((sum(a.values()),sum(z.values())),(10,12))
             dados.pop((11,"receitas"))
             self.assertFalse(saz.serie_orgao(dict(ibge="1",ano=2026,orgao="A"),2024,10)[1])
+
+    def test_extrato_nao_acusa_omissao(self):
+        p=dict(ano=2025,ibge="1",fim=12)
+        item=dict(periodicidade="M",periodo=11,entregavel="MSC Agregada",instituicao="Prefeitura Municipal de A")
+        with patch.object(g,"extrato_entregas",return_value=[item]):
+            texto=g.situacao_envio(p,10)
+            self.assertIn("consta registro de MSC da Prefeitura em 11/2025",texto)
+            self.assertIn("não foi localizado registro de MSC da Prefeitura em 12/2025",texto)
+            self.assertNotIn("não enviado",texto)
+        with patch.object(g,"extrato_entregas",side_effect=g.requests.Timeout):
+            self.assertIn("Não foi possível confirmar",g.situacao_envio(p,10))
+
+    def test_inicio_ausente(self):
+        p=Conferencia().base(range(2,10))
+        self.assertTrue(g.sem_execucao(p))
+        p=Conferencia().base(range(1,10))
+        p["tcesp"]["receitas"]=pd.DataFrame()
+        self.assertTrue(g.sem_execucao(p))
+        self.assertFalse(g.sem_execucao(dict(p,orgao="Câmara")))
+
+    def test_melhor_corte(self):
+        p=Conferencia().base(range(1,9))
+        p.update(ibge="1",fim=11)
+        df=pd.DataFrame([dict(cod_ibge="1",exercicio=2026,periodo=5,periodicidade="B")])
+        with patch.object(fiscal,"consultar_oficial",return_value=df),patch.object(
+                fiscal,"anexo",return_value=df),patch.object(fiscal,"conta",return_value=[0,2,1]),patch.object(fiscal,"liquidada",return_value=1):
+            self.assertEqual(g.recuperar_corte(p)[0],10)
+            self.assertIsNone(g.recuperar_corte(dict(p,orgao="Prefeitura")))
+            self.assertIsNone(g.recuperar_corte(dict(p,fim=9)))
+            self.assertIsNone(g.recuperar_corte(dict(p,ibge="2")))
+            self.assertIsNone(g.recuperar_corte(dict(p,fim=12,df_rreo=df,quadros={"a":1})))
+
+    def test_extrato_vazio_ou_outro_ente(self):
+        response=Mock()
+        for itens in [[],[dict(cod_ibge=2,exercicio=2025)]]:
+            response.json.return_value=dict(items=itens,hasMore=False,offset=0,count=len(itens))
+            with patch.object(g.requests,"get",return_value=response),self.assertRaises(ValueError):
+                g.extrato_entregas.__wrapped__("1",2025)
+
 
 if __name__=="__main__":
     unittest.main()
