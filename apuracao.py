@@ -292,8 +292,8 @@ def calcular(v, ano):
         ),
         ("Fundeb • execução", total, v.get("Aplicação Fundeb"), 90),
     ]
-    if ano == 2026:
-        dados.append(("ETI • Fundeb", total, v.get("ETI elegível"), 4))
+    if ano is not None and int(ano) >= 2026:
+        dados.append(("ETI • Fundeb", total, v.get("ETI elegível"), 4 if int(ano)==2026 else 8))
     return {
         nome: (base, valor, percentual(valor, base), piso)
         for nome, base, valor, piso in dados
