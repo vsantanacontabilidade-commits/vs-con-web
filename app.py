@@ -1986,7 +1986,17 @@ def main():
                     historico.resumo(consulta)
                 if curto:
                     if "busca_portal" not in ss:
-                        consulta = gerencial.ajustar_periodo(consulta)
+                        corte = gerencial.recuperar_corte(consulta)
+                        if not corte and gerencial.sem_execucao(consulta):
+                            st.warning(gerencial.situacao_envio(consulta,0))
+                            return
+                        consulta = gerencial.ajustar_periodo(consulta,corte[0] if corte else None)
+                        if corte and corte[0]%2==0:
+                            retorno=gerencial.consultar(consulta["ibge"],consulta["ano"],corte[0]//2)
+                            if corte[1] is not None:
+                                retorno=(corte[1],*retorno[1:])
+                            consulta["df_rreo"]=retorno[0]
+                            return gerencial.exibir_consolidado(consulta,retorno)
                     resumo_orgao(matriz.selecao(consulta))
                 else:
                     visualizar(consulta, k)
