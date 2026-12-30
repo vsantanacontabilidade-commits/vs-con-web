@@ -203,6 +203,9 @@ def organizar(blocos,ano,mes,chave):
     lim=get("Limites e aplicações")
     if lim[2]:
         ind.append(lim)
+    sazonal=get("Projeção sazonal até 31/12")
+    if sazonal[2]:
+        ind.append(sazonal)
     if ind:
         saida["Resultados e limites"]=ind
     parecer=blocos.get(chave)
@@ -349,6 +352,9 @@ def organizar(blocos,ano,mes,chave):
     conclusao.extend(r[1] for r in orig if r[0]=="Conferência local" or "validada no cliente" in r[1].lower())
     from parecer_vs import PERGUNTAS
     linhas=[]
+    if sazonal[2]:
+        from sazonal_vs import mensagens
+        riscos.extend(mensagens(sazonal))
     if not riscos and not conferir:
         riscos.append("Não foram identificados riscos nos itens com dados suficientes para análise.")
     for tema,frases in [(PERGUNTAS[0],conclusao),(PERGUNTAS[0],favor),
