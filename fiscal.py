@@ -74,13 +74,23 @@ def _demonstrativo_oficial(ibge, ano, per, poder, freq, modelo=None):
         params.update(in_periodicidade=freq, co_poder=poder)
     rows = []
     for _ in range(50):
-        lock, clock = limite()
-        with lock:
-            time.sleep(max(0, clock[0] + 1.05 - time.monotonic()))
-            clock[0] = time.monotonic()
-        r = requests.get(API + tipo, params=params, timeout=(6, 32))
+        for tentativa in range(2):
+            lock, clock = limite()
+            with lock:
+                time.sleep(max(0, clock[0] + 1.05 - time.monotonic()))
+                clock[0] = time.monotonic()
+            try:
+                r = requests.get(API + tipo, params=params, timeout=(6, 32))
+            except (requests.Timeout, requests.ConnectionError):
+                if tentativa:
+                    raise
+                continue
+            if r.status_code not in (502,503,504) or tentativa or r.headers.get("Retry-After"):
+                break
         r.raise_for_status()
         data = r.json()
+        if data.get("offset",params.get("offset",0)) != params.get("offset",0):
+            raise ValueError("Página do Siconfi fora de sequência")
         part = data["items"]
         if not part and data.get("hasMore"):
             raise ValueError()
