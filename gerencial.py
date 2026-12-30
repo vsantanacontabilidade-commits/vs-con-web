@@ -1339,6 +1339,89 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
 
 
 
+@st.cache_data(ttl=300, show_spinner=False, max_entries=128)
+def extrato_entregas(ibge,ano):
+    for tentativa in range(2):
+        try:
+            r=requests.get(f.API+"extrato_entregas",
+                           params={"id_ente":ibge,"an_referencia":ano},timeout=(4,10))
+            r.raise_for_status()
+            break
+        except (requests.Timeout, requests.ConnectionError):
+            if tentativa:
+                raise
+    dados=r.json()
+    itens=dados["items"]
+    if (not itens or dados.get("hasMore") is not False or dados.get("offset")!=0
+        or dados.get("count")!=len(itens) or any(str(i["cod_ibge"])!=str(ibge)
+        or int(i["exercicio"])!=ano for i in itens)):
+        raise ValueError("Extrato incompleto")
+    return itens
+
+
+def situacao_envio(p,fim):
+    """O extrato positivo comprova registro. A ausência não prova omissão."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    hoje=datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+    ano=p["ano"]
+    faltam=range(fim+1,p["fim"]+1)
+    def listar(ms):
+        return ", ".join(f"{m:02d}/{ano}" for m in ms)
+    aviso=f"Sem base suficiente para o cálculo em {listar(faltam)}."
+    encerrados=[m for m in faltam if (ano,m)<(hoje.year,hoje.month)]
+    if len(encerrados)<len(faltam):
+        aviso+=" O período solicitado inclui mês ainda não encerrado."
+    if not encerrados:
+        return aviso
+    ressalva=" A falta de dados públicos não comprova falta de envio. Confira os protocolos do AUDESP e do Siconfi."
+    if not p.get("ibge") or p.get("orgao") or p.get("filtro_fonte"):
+        return aviso+ressalva
+    try:
+        itens=extrato_entregas(str(p["ibge"]),ano)
+        msc=set()
+        rreo=set()
+        for i in itens:
+            m=int(i["periodo"])
+            if i["periodicidade"]=="M" and i["entregavel"]=="MSC Agregada" and i["instituicao"].startswith("Prefeitura "):
+                msc.add(m)
+            if i["periodicidade"]=="B" and i["entregavel"] in ("Relatório Resumido de Execução Orçamentária","Relatório Resumido da Execução Orçamentária"):
+                rreo.add(2*m)
+        if not msc and not rreo:
+            raise ValueError
+    except (requests.RequestException,ValueError,KeyError,TypeError,AttributeError):
+        return aviso+" Não foi possível confirmar o extrato do Siconfi."+ressalva
+    aviso+=f" No extrato do Siconfi consultado em {hoje:%d/%m/%Y},"
+    frases=[]
+    for nome,registros,periodos in (("MSC da Prefeitura",msc,encerrados),
+                                    ("RREO do bimestre encerrado",rreo,[m for m in encerrados if m%2==0])):
+        for existe,verbo in ((True,"consta"),(False,"não foi localizado")):
+            grupo=[m for m in periodos if (m in registros)==existe]
+            if grupo:
+                frases.append(f"{verbo} registro de {nome} em {listar(grupo)}")
+    return aviso+" "+" e ".join(frases)+"."+ressalva
+
+
+def rreo_util(df,ibge,ano,b):
+    if df is None or df.empty:
+        return False
+    try:
+        if not (df.cod_ibge.astype(str).eq(str(ibge)) & df.exercicio.eq(ano)
+                & df.periodo.eq(b) & df.periodicidade.eq("B")).fillna(False).all():
+            return False
+        a=f.anexo(df,1)
+        return not a.empty and all(pd.notna(v) for v in (*f.conta(a),f.liquidada(a)))
+    except (KeyError,AttributeError,TypeError,ValueError):
+        return False
+
+
+def saldo_msc(p,m):
+    if p.get("orgao") or p.get("filtro_fonte"):
+        return False
+    tab=matriz.recorte(p,m)
+    return tab is not None and {"rec","des"}.issubset(set(tab.grupo))
+
+
 def periodo_disponivel(p):
     """Não misturar saldos de cortes distintos nem imputar zero a meses ausentes."""
     import fontes_recurso as fr
@@ -1347,9 +1430,9 @@ def periodo_disponivel(p):
         return fim
     if not p.get("orgao") and not p.get("filtro_fonte"):
         rreo=p.get("df_rreo")
-        if rreo is not None and not rreo.empty and fim%2==0 and not f.anexo(rreo,1).empty:
+        if fim%2==0 and rreo_util(rreo,p.get("ibge"),p["ano"],fim//2):
             return fim
-        if matriz.recorte(p,fim) is not None:
+        if saldo_msc(p,fim):
             return fim
     conjuntos=[]
     for tipo in tcesp.TIPOS:
@@ -1367,41 +1450,40 @@ def periodo_disponivel(p):
         return fim
     for m in range(1,fim+1):
         if any(f"{m:02d}/{p['ano']}" not in meses for meses in conjuntos):
-            # Uma ausência interna pode significar mês sem movimentos do órgão.
-            # Não descarte competências posteriores efetivamente recebidas.
-            if any(any(f"{j:02d}/{p['ano']}" in serie for j in range(m+1,fim+1))
-                   for serie in conjuntos if f"{m:02d}/{p['ano']}" not in serie):
-                return fim
             return m-1 if m>1 else fim
     return fim
 
 
 def sem_execucao(p):
-    if (p.get("inicio",1)!=1 or p["fim"]<4 or p["fim"]%2 or
-        any(p.get(k) for k in ("orgao","filtro_fonte","quadros","anexos","locais"))):
+    if (p.get("inicio",1)!=1 or any(p.get(k) for k in
+        ("orgao","filtro_fonte","quadros","anexos","locais"))):
         return False
-    if matriz.recorte(p,p["fim"]) is not None:
+    fim=p["fim"]
+    if saldo_msc(p,fim) or (not fim%2 and rreo_util(p.get("df_rreo"),p.get("ibge"),p["ano"],fim//2)):
         return False
-    df=p.get("df_rreo")
-    if df is not None and not df.empty and not f.anexo(df,1).empty:
-        return False
-    return all(tcesp.movimentos(p,t).empty for t in tcesp.TIPOS)
+    # Um movimento de março não comprova o acumulado desde janeiro.
+    janeiro=f"01/{p['ano']}"
+    for tipo in tcesp.TIPOS:
+        df=tcesp.movimentos(p,tipo)
+        if df.empty or not df.competencia.eq(janeiro).any():
+            return True
+    return False
 
 
 def recuperar_corte(p):
-    if not sem_execucao(p):
+    if not p.get("ibge") or p.get("inicio",1)!=1 or any(p.get(k) for k in
+            ("orgao","filtro_fonte","quadros","anexos","locais")):
         return None
-    for b in range(p["fim"]//2-1,0,-1):
+    limite=0 if sem_execucao(p) else periodo_disponivel(p)
+    for m in range(p["fim"]-1,limite,-1):
+        if saldo_msc(p,m):
+            return m,None
+        if m%2:
+            continue
         try:
-            df=f.consultar_oficial(p["ibge"],p["ano"],b,"","B")
-            if df is None or df.empty or not (
-                df.cod_ibge.astype(str).eq(str(p["ibge"])) &
-                df.exercicio.eq(p["ano"]) & df.periodo.eq(b) &
-                df.periodicidade.eq("B")).all():
-                continue
-            a=f.anexo(df,1)
-            if not a.empty and all(pd.notna(v) for v in (*f.conta(a),f.liquidada(a))):
-                return b*2,df
+            df=f.consultar_oficial(p["ibge"],p["ano"],m//2,"","B")
+            if rreo_util(df,p["ibge"],p["ano"],m//2):
+                return m,df
         except (requests.RequestException,ValueError,KeyError,TypeError,AttributeError):
             continue
     return None
@@ -1412,12 +1494,13 @@ def ajustar_periodo(p,fim=None):
         fim=periodo_disponivel(p)
     if fim==p["fim"]:
         return p
-    aviso=(f"Consulta até {p['fim']:02d}/{p['ano']}. Execução de janeiro a {fim:02d}/{p['ano']}. "
-           f"Sem série mensal contínua a partir de {fim+1:02d}/{p['ano']}. "
-           "Os valores posteriores ao corte não integram o realizado.")
-    if sem_execucao(p):
-        aviso=(f"Consulta até {p['fim']:02d}/{p['ano']}. Último RREO com totais disponíveis "
-               f"até {fim:02d}/{p['ano']}. Os meses posteriores não integram o realizado.")
+    mes=("","janeiro","fevereiro","março","abril","maio","junho","julho","agosto",
+         "setembro","outubro","novembro","dezembro")[fim]
+    intervalo="em janeiro" if fim==1 else f"de janeiro a {mes}"
+    aviso=(f"Execução apurada {intervalo} de {p['ano']}. "
+           +situacao_envio(p,fim))
+    if fim+1<p["fim"] and not p.get("filtro_fonte") and any(not tcesp.movimentos(dict(p,inicio=fim+2),tipo).empty for tipo in tcesp.TIPOS):
+        aviso+=" Há movimentos posteriores ao corte, excluídos do acumulado por falta de série contínua."
     st.info(aviso)
     q=dict(p,fim=fim,bimestre=(fim+1)//2,periodo=(fim+1)//2,aviso_corte=aviso)
     for k in ("ref_gerencial","caixa","rubricas","msc_mensal","rcl_tce","rcl_origem","orcamentos_tesouro","meta_periodo"):
@@ -1526,11 +1609,10 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col, mes, mensal=None):
     if "busca_portal" not in ss and (periodo_disponivel(pack)<mes or sem_execucao(pack)):
         # Procurar saldos acumulados da data solicitada antes de recuar.
         pack=matriz.carregar(pack)
-        anterior=None
-        if sem_execucao(pack):
-            if "_ultimo_corte" not in ss.pack:
-                ss.pack["_ultimo_corte"]=recuperar_corte(pack)
-            anterior=ss.pack["_ultimo_corte"]
+        anterior=recuperar_corte(pack)
+        if not anterior and sem_execucao(pack):
+            st.warning(situacao_envio(pack,0))
+            return
         pack=ajustar_periodo(pack,anterior[0] if anterior else None)
         if pack["fim"]!=mes:
             if pack["fim"]%2:
@@ -1539,7 +1621,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col, mes, mensal=None):
                 return mensal(pack)
             b=pack["fim"]//2
             retorno=consultar(ibge,ano,b)
-            if anterior:
+            if anterior and anterior[1] is not None:
                 retorno=(anterior[1],*retorno[1:])
             pack["df_rreo"]=retorno[0]
             if ss.pack.get("rcl_tce") is not None:
@@ -1549,6 +1631,12 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col, mes, mensal=None):
                     pack["rcl_tce"]=tab.loc[tab["Competência"].isin(meses)].copy()
                     pack["rcl_origem"]=ss.pack.get("rcl_origem","TCE-SP")
             pack=matriz.carregar(pack)
+    return exibir_consolidado(pack,retorno)
+
+
+def exibir_consolidado(pack,retorno):
+    ss=st.session_state
+    nome,ibge,ano,b=pack["mun_nome"],pack["ibge"],pack["ano"],pack["fim"]//2
     st.subheader(f"{nome} - até {2*b:02d}/{ano}", anchor=False)
     st.caption(
         "Valores em reais. Orçamento consolidado, pessoal por Poder e restos a pagar do Executivo."
