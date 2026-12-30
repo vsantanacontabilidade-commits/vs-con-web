@@ -1212,6 +1212,8 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
         exportar = {k:opcoes[k] for k in iniciais if k in opcoes}
         resumo = [q for q in an.sintese(paginas)
                   if not q[0].startswith("Divergências entre MSC")]
+        if not consolidado:
+            resumo.extend(q for pg in paginas for q in pg if q[0]=="Projeção sazonal até 31/12" and q not in resumo and not any(q in grupo for grupo in exportar.values()))
         if resumo:
             exportar["Indicadores e análise"] = resumo
     elif selecao == "Parecer técnico • minuta":
