@@ -1634,7 +1634,18 @@ def main():
             ),
         )
         if grupo == "Consolidado" and criterio == "Todas as fontes" and not arquivos:
-            corte_mensal = gerencial.corte_mensal(ano, periodo_col)
+            # Manter o seletor junto à tela mesmo em sessões com módulos antigos.
+            hoje = datetime.now()
+            padrao = 12 if ano < hoje.year else max(1, hoje.month - 1)
+            anterior = ss.get("ate_mes")
+            if ss.get("ano_corte") == ano and isinstance(anterior, int) and 1 <= anterior <= 12:
+                padrao = anterior
+            meses = ("Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+                     "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro")
+            corte_mensal = periodo_col.selectbox(
+                "Acumulado até", list(range(1, 13)), index=padrao - 1,
+                format_func=lambda m: meses[m - 1], key=f"ger_mes_{ano}"
+            )
             if corte_mensal % 2 == 0:
                 gerencial.tela(nome, ibge, ano, MUNICIPIOS[nome]["slug"], periodo_col, buscar_col, corte_mensal, resumo_orgao)
                 return
