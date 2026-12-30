@@ -240,7 +240,7 @@ def diagnostico(p,qs,tc=None,itens=()):
             registrar("Alerta "+periodo+" — "+org,sit+" — "+proc+" — "+inc,"Documentar a providência e a baixa. "+str(doc))
     for i in itens:
         if i["Situação"]=="Conferir":
-            registrar(i["Quadro"],i["Teste"]+" — "+i["Resultado"],"Conciliar os lançamentos e documentar a divergência.")
+            registrar(i["Quadro"],i["Verificação"]+" — "+i["Resultado"],"Conciliar os lançamentos e documentar a divergência.")
     return out
 
 
