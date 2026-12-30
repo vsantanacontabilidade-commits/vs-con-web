@@ -1376,13 +1376,48 @@ def periodo_disponivel(p):
     return fim
 
 
-def ajustar_periodo(p):
-    fim=periodo_disponivel(p)
+def sem_execucao(p):
+    if (p.get("inicio",1)!=1 or p["fim"]<4 or p["fim"]%2 or
+        any(p.get(k) for k in ("orgao","filtro_fonte","quadros","anexos","locais"))):
+        return False
+    if matriz.recorte(p,p["fim"]) is not None:
+        return False
+    df=p.get("df_rreo")
+    if df is not None and not df.empty and not f.anexo(df,1).empty:
+        return False
+    return all(tcesp.movimentos(p,t).empty for t in tcesp.TIPOS)
+
+
+def recuperar_corte(p):
+    if not sem_execucao(p):
+        return None
+    for b in range(p["fim"]//2-1,0,-1):
+        try:
+            df=f.consultar_oficial(p["ibge"],p["ano"],b,"","B")
+            if df is None or df.empty or not (
+                df.cod_ibge.astype(str).eq(str(p["ibge"])) &
+                df.exercicio.eq(p["ano"]) & df.periodo.eq(b) &
+                df.periodicidade.eq("B")).all():
+                continue
+            a=f.anexo(df,1)
+            if not a.empty and all(pd.notna(v) for v in (*f.conta(a),f.liquidada(a))):
+                return b*2,df
+        except (requests.RequestException,ValueError,KeyError,TypeError,AttributeError):
+            continue
+    return None
+
+
+def ajustar_periodo(p,fim=None):
+    if fim is None:
+        fim=periodo_disponivel(p)
     if fim==p["fim"]:
         return p
     aviso=(f"Consulta até {p['fim']:02d}/{p['ano']}. Execução de janeiro a {fim:02d}/{p['ano']}. "
            f"Sem série mensal contínua a partir de {fim+1:02d}/{p['ano']}. "
            "Os valores posteriores ao corte não integram o realizado.")
+    if sem_execucao(p):
+        aviso=(f"Consulta até {p['fim']:02d}/{p['ano']}. Último RREO com totais disponíveis "
+               f"até {fim:02d}/{p['ano']}. Os meses posteriores não integram o realizado.")
     st.info(aviso)
     q=dict(p,fim=fim,bimestre=(fim+1)//2,periodo=(fim+1)//2,aviso_corte=aviso)
     for k in ("ref_gerencial","caixa","rubricas","msc_mensal","rcl_tce","rcl_origem","orcamentos_tesouro","meta_periodo"):
@@ -1488,9 +1523,15 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col, mes, mensal=None):
         return
     pack=ss.pack
     retorno=ss.retorno_fiscal
-    if "busca_portal" not in ss and periodo_disponivel(pack)<mes:
+    if "busca_portal" not in ss and (periodo_disponivel(pack)<mes or sem_execucao(pack)):
         # Procurar saldos acumulados da data solicitada antes de recuar.
-        pack=ajustar_periodo(matriz.carregar(pack))
+        pack=matriz.carregar(pack)
+        anterior=None
+        if sem_execucao(pack):
+            if "_ultimo_corte" not in ss.pack:
+                ss.pack["_ultimo_corte"]=recuperar_corte(pack)
+            anterior=ss.pack["_ultimo_corte"]
+        pack=ajustar_periodo(pack,anterior[0] if anterior else None)
         if pack["fim"]!=mes:
             if pack["fim"]%2:
                 if mensal is None:
@@ -1498,6 +1539,8 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col, mes, mensal=None):
                 return mensal(pack)
             b=pack["fim"]//2
             retorno=consultar(ibge,ano,b)
+            if anterior:
+                retorno=(anterior[1],*retorno[1:])
             pack["df_rreo"]=retorno[0]
             if ss.pack.get("rcl_tce") is not None:
                 tab=ss.pack["rcl_tce"]
