@@ -87,7 +87,7 @@ def gerar(arquivo, p, k, poder):
         texto(
             w / 2,
             24,
-            p["mun_nome"] + " - SP" + ("  •  " + s["A4"].value if n == 0 else ""),
+            p["mun_nome"] + " - SP" + ("  -  " + s["A4"].value if n == 0 else ""),
             11,
             "Helvetica-Bold",
             "center",
@@ -103,13 +103,13 @@ def gerar(arquivo, p, k, poder):
             "center",
         )
         texto(26, 91, s["A10" if n == 0 else "A9"].value.strip(), 9)
-        texto(w - 26, 91, "MDF 15   •   R$ e %", 9, "Helvetica-Bold", "right")
+        texto(w - 26, 91, "MDF 15   -   R$ e %", 9, "Helvetica-Bold", "right")
         fonte = "Valores informados" if n in (8, 12) else "Siconfi / STN"
         texto(
             26,
             h - 21,
             fonte
-            + "    •    Cópia para conferência. Campos em branco indicam ausência de dado ou de correspondência no modelo.",
+            + "    -    Cópia para conferência. Campos em branco indicam ausência de dado ou de correspondência no modelo.",
             9,
         )
         texto(
@@ -238,7 +238,7 @@ def gerar(arquivo, p, k, poder):
                 texto(
                     26,
                     y + 16,
-                    "Conferência • dados sem correspondência única no anexo",
+                    "Conferência - dados sem correspondência única no anexo",
                     11,
                     "Helvetica-Bold",
                 )
