@@ -441,6 +441,14 @@ def incluir(p, paginas, titulos, d=None, caixas=None):
         pos=titulos.index("Restos a pagar")+1 if "Restos a pagar" in titulos else len(titulos)
         paginas.insert(pos,liquidez.montar(p,paginas,caixas))
         titulos.insert(pos,"Resultado financeiro")
+    import sazonal_vs
+    sazonal=sazonal_vs.quadro(p,[q for pg in paginas for q in pg])
+    if sazonal:
+        alvo=next((pg for pg in paginas if any(q[0].startswith("Limites e aplicações") for q in pg)),None)
+        if alvo is None:
+            alvo=next((pg for pg in paginas if any(q[0].startswith("Projeções para") for q in pg)),paginas[0])
+        pos=next((i+1 for i,q in enumerate(alvo) if q[0].startswith("Limites e aplicações")),len(alvo))
+        alvo.insert(pos,sazonal)
     texto = parecer_vs.minuta(p, paginas, alertas, parecer, tc)
     verificacao.finalizar(paginas,conferidos,texto)
     import preventiva_vs, resumo_vs
@@ -454,5 +462,7 @@ def incluir(p, paginas, titulos, d=None, caixas=None):
             texto=resumo["Minuta"][0]
     else:
         preventiva_vs.orientar_recorte(texto,preventiva_vs.conferir(quadros,p["ano"]))
+    if sazonal:
+        sazonal_vs.parecer(texto[2],sazonal)
     paginas.append([texto, alertas, tc, comp])
     titulos.append("Parecer técnico • minuta")
