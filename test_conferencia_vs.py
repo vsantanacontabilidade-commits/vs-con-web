@@ -69,5 +69,58 @@ class Conferencia(unittest.TestCase):
             l.recuperar_pdf(data,dict(p,mun_nome="Adolfo"))
 
 
+from unittest.mock import patch, Mock
+import fiscal, dados_abertos as ab, sazonal_vs as saz, tcesp, base_fiscal
+
+class Buscas(unittest.TestCase):
+    def test_json_duplo(self):
+        data=b'\xef\xbb\xbf{"receitas":[{"a":1}],"despesas":[{"a":2}]}'
+        self.assertEqual(ab.converter_arquivo(data,"despesas"),b"a\n2\n")
+        with self.assertRaises(ValueError):
+            ab.converter_arquivo(data,"rcl")
+
+    def test_arquivos_com_sobreposicao(self):
+        resp=Mock(status_code=200,headers={})
+        resp.iter_content.return_value=[b"ok"]
+        def base(meses):
+            return tcesp.montar({(m,"receitas"):pd.DataFrame({"v":[v]}) for m,v in meses},
+                                {(m,"receitas"):"ok" for m,v in meses},12)
+        with patch.object(ab.requests,"get",return_value=unittest.mock.MagicMock(
+                __enter__=Mock(return_value=resp))),patch.object(ab,"links_movimentos",return_value=["a","b"]),patch.object(
+                ab,"ler_base",side_effect=[base([(1,1)]),base([(1,9),(2,2)])]):
+            x=ab.arquivo_municipal.__wrapped__("adolfo","Adolfo",2025,"receitas")
+            self.assertEqual(x["receitas"].v.tolist(),[1,2])
+
+    def test_transitorio_e_paginacao(self):
+        r=Mock(status_code=200,headers={})
+        r.json.return_value={"items":[],"offset":0}
+        with patch.object(fiscal.requests,"get",side_effect=[Mock(status_code=503,headers={}),r]),patch.object(fiscal.time,"sleep"):
+            self.assertTrue(fiscal._demonstrativo_oficial("1",2026,5,"","B").empty)
+        r.json.return_value["offset"]=100
+        with patch.object(fiscal.requests,"get",return_value=r),patch.object(fiscal.time,"sleep"):
+            with self.assertRaises(ValueError):
+                fiscal._demonstrativo_oficial("1",2026,5,"","B")
+
+    def test_corte_respeita_escopo(self):
+        p=dict(ibge="1",ano=2026,fim=12,tcesp={})
+        df=pd.DataFrame([dict(cod_ibge="1",exercicio=2026,periodo=5,periodicidade="B")])
+        with patch.object(fiscal,"consultar_oficial",return_value=df) as busca,patch.object(
+                fiscal,"anexo",return_value=df),patch.object(fiscal,"conta",return_value=[0,2,1]),patch.object(fiscal,"liquidada",return_value=1):
+            for k in [dict(orgao="Câmara"),dict(filtro_fonte=("fonte","01")),dict(inicio=2),dict(quadros={"x":1})]:
+                self.assertIsNone(g.recuperar_corte(dict(p,**k)))
+            busca.assert_not_called()
+            self.assertEqual(g.recuperar_corte(p)[0],10)
+            self.assertIsNone(g.recuperar_corte(dict(p,ibge="2")))
+            self.assertIsNone(g.recuperar_corte(dict(p,ano=2025)))
+
+    def test_sazonal_mesmo_orgao(self):
+        dados={(i,"receitas"):pd.DataFrame(dict(competencia=[f"{i:02}/2024"]*2,
+               orgao=["A","B"],centavos=[100,900])) for i in range(1,13)}
+        with patch.object(base_fiscal,"carregar_lote",return_value=dados):
+            a,z=saz.serie_orgao(dict(ibge="1",ano=2026,orgao="A"),2024,10)
+            self.assertEqual((sum(a.values()),sum(z.values())),(10,12))
+            dados.pop((11,"receitas"))
+            self.assertFalse(saz.serie_orgao(dict(ibge="1",ano=2026,orgao="A"),2024,10)[1])
+
 if __name__=="__main__":
     unittest.main()
