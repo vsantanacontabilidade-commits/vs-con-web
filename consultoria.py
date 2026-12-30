@@ -445,7 +445,7 @@ def incluir(p, paginas, titulos, d=None, caixas=None):
     verificacao.finalizar(paginas,conferidos,texto)
     import preventiva_vs, resumo_vs
     quadros=[q for pg in paginas for q in pg]+[comp]
-    preventiva_vs.painel(p,quadros)
+    preventiva_vs.painel(p,quadros,tc)
     if p["inicio"]==1 and not p.get("orgao") and not p.get("filtro_fonte"):
         blocos=dict(zip(titulos,paginas))
         blocos["Minuta"]=[texto,comp]
