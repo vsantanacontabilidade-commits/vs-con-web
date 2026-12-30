@@ -77,7 +77,7 @@ def imprimir(p, k, rel):
         rightMargin=28,
         topMargin=105,
         bottomMargin=54,
-        title=titulo_relatorio,
+        title=titulo_relatorio.replace("•","-").replace("·","-"),
         author="VS Santana Contabilidade",
     )
     azul = "#123353"
@@ -99,15 +99,15 @@ def imprimir(p, k, rel):
         c.drawString(
             122,
             h - 54,
-            "Execução por órgão" if p.get("resumo_orgao") else titulo_relatorio,
+            "Execução por órgão" if p.get("resumo_orgao") else titulo_relatorio.replace("•","-").replace("·","-"),
         )
         c.setFont("Helvetica", 10)
         c.drawRightString(w - 34, h - 53, periodo(p, k))
-        cabecalho = ref
+        cabecalho = ref.replace("•","-").replace("·","-")
         if p.get("orgao") and ref.startswith("TCE-SP"):
-            cabecalho += " • " + p["orgao"]
+            cabecalho += " - " + p["orgao"]
         if "Consulta parcial" in nota:
-            cabecalho += " • PARCIAL"
+            cabecalho += " - PARCIAL"
         c.setFont("Helvetica", min(10, 440 / stringWidth(cabecalho, "Helvetica", 1)))
         c.drawString(122, h - 73, cabecalho)
         c.setFont("Helvetica", 10)
@@ -120,7 +120,7 @@ def imprimir(p, k, rel):
         c.setFont("Helvetica", 8)
         fonte = "Dados informados" if "Complemento" in nota else "STN / Siconfi"
         if p.get("resumo_orgao"):
-            fonte = "Movimentos do órgão • TCE-SP ou dados importados"
+            fonte = "Movimentos do órgão - TCE-SP ou dados importados"
         if ref.startswith("Arquivo importado"):
             fonte = "Arquivo importado"
         if ref.startswith("Simulação"):
@@ -137,16 +137,17 @@ def imprimir(p, k, rel):
                 if k == "aud" and len(blocos[0][1].columns) > 2
                 else ""
             )
+        fonte = fonte.replace("•","-").replace("·","-")
         c.drawString(
             34,
             26,
             f"Fonte: {fonte}   |   Relatório de consulta   |   Emitido em {stamp} (Brasília)",
         )
-        c.drawRightString(w - 34, 26, f"VS Santana Contabilidade     •     {d.page}")
+        c.drawRightString(w - 34, 26, f"VS Santana Contabilidade     -     {d.page}")
 
     def texto(s, size=9, bold=False, cor=azul, align=0):
         return Paragraph(
-            escape(str(s).replace("−", "-").replace("≥", ">=")),
+            escape(str(s).replace("•","-").replace("·","-").replace("−", "-").replace("≥", ">=")),
             ParagraphStyle(
                 "t",
                 fontName="Helvetica-Bold" if bold else "Helvetica",
@@ -164,7 +165,7 @@ def imprimir(p, k, rel):
             n = len(z.columns) - 1
             size = min(145, 540 / n)
             titulo = texto(
-                nome + (f"  •  Parte {1 + start // 6}" if len(t.columns) > 7 else ""),
+                nome + (f"  -  Parte {1 + start // 6}" if len(t.columns) > 7 else ""),
                 10,
                 True,
                 verde,
