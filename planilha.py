@@ -234,7 +234,7 @@ def arquivo(p, k, poder):
     s[f"A{[121, 139, 210, 144, 48, 48, 23][idx]}"] = (
         "FONTE: "
         + ("Valores informados pelo usuário" if idx in [2, 3] else "Siconfi / STN")
-        + " • VS Con • Cópia para conferência. Campos vazios sem correspondência ou sem dados."
+        + " - VS Con - Cópia para conferência. Campos vazios sem correspondência ou sem dados."
     )
     if idx in [2, 3]:
         valores = indicadores(n, p["anexos"][n], p["bimestre"])
