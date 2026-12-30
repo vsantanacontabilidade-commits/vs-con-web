@@ -357,7 +357,7 @@ def paragrafos(linhas):
             blocos[-1][1]+=" "+valor
         else:
             blocos.append([tema,valor])
-    return blocos
+    return [[t.replace("•","-"),v.replace("•","-").replace("·","-")] for t,v in blocos]
 
 
 def word(nome, quadros):
@@ -373,7 +373,7 @@ def word(nome, quadros):
     normal_style.font.name="Times New Roman"
     normal_style.font.size=Pt(12)
     normal_style.paragraph_format.space_after=Pt(2)
-    sec.footer.paragraphs[0].text="VS Con    •    Minuta para revisão contábil"
+    sec.footer.paragraphs[0].text="VS Con - Minuta para revisão contábil"
     def par(texto,alinha=3,destaque=False):
         p=doc.add_paragraph()
         p.alignment=alinha
@@ -392,7 +392,7 @@ def word(nome, quadros):
     anterior=None
     for tema,valor in paragrafos(quadros[0][2]):
         if tema=="Assunto":
-            par("Assunto • Acompanhamento da execução orçamentária e fiscal",0,True)
+            par("Acompanhamento da execução orçamentária e fiscal",0,True)
             par(valor)
         elif tema=="Emissão":
             par(valor,0)
