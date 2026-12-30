@@ -72,6 +72,8 @@ def decodificar(data, tipo, ano, mes):
         for x in df[col].dropna()
     ):
         raise ValueError
+    if "orgao" in df and df.orgao.isna().any():
+        raise ValueError("Movimento sem identificação do órgão.")
     if tipo == "despesas" and "evento" in df and df.evento.isna().any():
         raise ValueError
     for col in df.select_dtypes(include=["object", "string"]):
