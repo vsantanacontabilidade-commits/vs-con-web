@@ -1606,7 +1606,7 @@ def main():
             visualizar(p, k)
         return
     grupo = orgao_col.selectbox(
-        "Abrangência • órgão público",
+        "Abrangência do órgão público",
         ABRANGENCIAS,
         index=ABRANGENCIAS.index(ss.get("grupo_ativo", "Consolidado")),
         key="ambito_exec",
@@ -1620,6 +1620,7 @@ def main():
     )
     curto = modo == "Gerencial"
     criterio = None
+    corte_mensal = None
     if curto:
         fonte_col, periodo_col, buscar_col = filtros.columns(
             [2, 1, 1.6], vertical_alignment="bottom"
@@ -1633,10 +1634,14 @@ def main():
             ),
         )
         if grupo == "Consolidado" and criterio == "Todas as fontes" and not arquivos:
-            gerencial.tela(
-                nome, ibge, ano, MUNICIPIOS[nome]["slug"], periodo_col, buscar_col
-            )
-            return
+            corte_mensal = gerencial.corte_mensal(ano, periodo_col)
+            if corte_mensal % 2 == 0:
+                gerencial.tela(nome, ibge, ano, MUNICIPIOS[nome]["slug"], periodo_col, buscar_col, corte_mensal, resumo_orgao)
+                return
+            if corte_mensal == 1:
+                st.caption("Janeiro ainda não tem bimestre encerrado. A execução usa os movimentos do mês.")
+            else:
+                st.caption(f"Execução até {corte_mensal:02d}/{ano}. Referência bimestral até {corte_mensal-1:02d}/{ano}, quando disponível.")
         if criterio != "Todas as fontes":
             st.caption(
                 "Escolha o código entre as fontes identificadas após a consulta ou importação."
@@ -1667,10 +1672,10 @@ def main():
     isolado = False
     if execucao:
         c, d = (periodo_col, buscar_col) if curto else st.columns(2)
-        inicio = c.number_input(
+        inicio = 1 if corte_mensal else c.number_input(
             "Mês inicial", 1, 12, value=ss.get("de_mes", 1), step=1, key="de_exec"
         )
-        fim = d.number_input(
+        fim = corte_mensal or d.number_input(
             "Mês final",
             1,
             12,
@@ -1726,7 +1731,8 @@ def main():
         ss.pop("resumo_chave", None)
         ss.pop("retorno_fiscal", None)
         ss.ctx = ctx
-    if not arquivos and st.button(
+    botao_consulta = buscar_col if corte_mensal else st
+    if not arquivos and botao_consulta.button(
         (
             "Atualizar consulta"
             if ss.get("pack", {}).get("consultado")
@@ -1979,6 +1985,8 @@ def main():
                 ):
                     historico.resumo(consulta)
                 if curto:
+                    if "busca_portal" not in ss:
+                        consulta = gerencial.ajustar_periodo(consulta)
                     resumo_orgao(matriz.selecao(consulta))
                 else:
                     visualizar(consulta, k)
