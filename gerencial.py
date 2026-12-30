@@ -1267,6 +1267,10 @@ def emitir(nome, ibge, ano, b, paginas, titulos, recorte=None):
                 quadros[j]=distinguir(quadro)
             if quadro[0].startswith("Movimentos mensais • receitas") and not any(CREDITOS in q[3] for q in quadros):
                 quadros[j]=(*quadro[:3],quadro[3]+" "+CREDITOS)
+    if selecao in ("Relatório resumido","Relatório completo","Resultado financeiro","Parecer técnico • minuta"):
+        from capacidade_vs import integrar
+        integrar(st, exportar, opcoes, recorte or {}, ano, (recorte or {}).get("fim",2*b),
+                 ibge, SECAO_PARECER, selecao)
     dados = pdf(
         nome, ano, b, list(exportar.values()), recorte=recorte, secoes=list(exportar)
     )
