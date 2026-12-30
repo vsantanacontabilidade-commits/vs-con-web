@@ -173,7 +173,7 @@ def organizar(blocos,ano,mes,chave):
             msg += ("Saldo confere. " if a-b-c==d else f"Divergência de R$ {fmt(abs(a-b-c-d))} no saldo. ")
         grupo.append((*rp[:3],msg+"Conferir empenhos e caixa por fonte. O percentual pago não comprova regularidade."))
     if not any(q[0].startswith("Despesas por fonte") for q in grupo) and blocos.get("Despesas por fonte"):
-        grupo=blocos["Despesas por fonte"][:1]+grupo
+        grupo=blocos["Despesas por fonte"][-1:]+grupo
     if not rp[2]:
         grupo.extend(q for q in blocos.get("Restos a pagar",[]) if any(valor(r[-1]) is not None for r in q[2]))
     if grupo:
@@ -200,6 +200,10 @@ def organizar(blocos,ano,mes,chave):
         ind.append((*fiscal[:3],"Receita corrente líquida dos últimos 12 meses • "+("R$ "+rcl if rcl!="—" else "indisponível")+". Metas anuais da LDO."))
     elif rcl!="—":
         ind.append(("Receita corrente líquida",["Período","Valor"],[["Últimos 12 meses",rcl]],""))
+    for prefixo in ("Município • resultados fiscais", "Referência bimestral de limites"):
+        anterior=get(prefixo)
+        if anterior[2]:
+            ind.append(anterior)
     lim=get("Limites e aplicações")
     if lim[2]:
         ind.append(lim)
@@ -303,6 +307,8 @@ def organizar(blocos,ano,mes,chave):
                 acoes.append("Finanças deve revisar os empenhos a liquidar e conferir o caixa e a receita esperada por fonte antes de autorizar novas despesas.")
     elif orc is not None and orc<0:
         acoes.append("No encerramento, a Contabilidade deve conciliar os empenhos, os restos a pagar e o caixa por fonte.")
+    if get("Referência bimestral de limites")[2]:
+        conferir.append("Os limites e resultados fiscais são referências do bimestre anterior. Conferir os saldos do mês antes de concluir.")
     for r in fiscal[2]:
         if valor(r[3]) is not None and any(k in r[0].lower() for k in ("primário","nominal")) and valor(r[3])<0:
             riscos.append(f"O resultado {r[0].split(' •')[0].lower()} ficou R$ {fmt(-valor(r[3]))} abaixo da meta anual."+(" A diferença parcial, por si só, não comprova descumprimento." if mes<12 else ""))
