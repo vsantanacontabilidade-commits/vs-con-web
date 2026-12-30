@@ -65,6 +65,21 @@ def historico(p,ano,mes):
     except (ValueError,KeyError,TypeError,AttributeError,OSError,RuntimeError):
         return {}
 
+def serie_orgao(p,ano,mes):
+    import base_fiscal as db
+    import tcesp
+    anterior=(p.get("anterior") or {}) if ano==p["ano"]-1 else {}
+    partes=dict(db.carregar_lote(str(p["ibge"]),ano,1,12,db.TIPOS))
+    partes.update(anterior.get("partes",{}))
+    partes={(m,t):df for (m,t),df in partes.items()
+            if not df.empty and "competencia" in df and
+            df.competencia.fillna("").eq(f"{m:02d}/{ano}").all()}
+    if not partes and not anterior:
+        return {},{}
+    dados=tcesp.montar(partes,{},12) if partes else anterior
+    q=dict(p,anterior=dados)
+    return movimentos(q,ano,mes),movimentos(q,ano,12)
+
 def movimentos(p,ano,mes):
     import consultoria
     x=p.get("tcesp" if ano==p["ano"] else "anterior") or {}
@@ -138,8 +153,6 @@ def quadro(p,quadros):
         else:
             st.caption("Mesmo órgão e fonte. O quadro usa empenhos líquidos. Para a Câmara, informe duodécimos recebidos e a receber. Nos institutos, separe fluxos previdenciários por fonte. A estimativa não mede o equilíbrio atuarial.")
         st.caption("Preencha somente lacunas ou ajustes conferidos. Em valores futuros, informe apenas os meses restantes, incluindo folha, 13º e férias quando cabíveis. A previsão informada substitui a estimativa histórica.")
-        def buscar(y,mm):
-            return movimentos(p,y,mm) if not fiscal and y==ano-1 else {}
         @st.cache_data(ttl=1800,show_spinner=False)
         def serie(ibge,y,mm):
             return historico({"ibge":ibge},y,mm)
@@ -155,7 +168,7 @@ def quadro(p,quadros):
             if fiscal and not m%2:
                 a,z=serie(p["ibge"],y,m),serie(p["ibge"],y,12)
             else:
-                a,z=buscar(y,m),buscar(y,12)
+                a,z=({}, {}) if fiscal else serie_orgao(p,y,m)
             for k in atuais:
                 if k=="ETI" and y<2026:
                     continue
