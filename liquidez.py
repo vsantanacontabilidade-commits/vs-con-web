@@ -270,12 +270,26 @@ def recuperar_pdf(data, p):
         raise ValueError
     if f"período analisado janeiro a {MESES[p['fim']-1]} de {p['ano']}" not in cab:
         raise ValueError
-    texto, = [t for t in textos if 'base da projeção da despesa' in t]
-    if 'prefeitura' not in texto or 'todas as fontes tesouro • 01 + 91' not in texto:
+    inicio, = [j for j,t in enumerate(textos) if 'base da projeção da despesa' in t]
+    partes = [textos[inicio]]
+    for pagina in textos[inicio+1:]:
+        if partes[-1].count('(=) liquidez projetada')>=2 or 'resultado financeiro' not in pagina.splitlines()[:5]:
+            break
+        if not any(t in pagina for t in ('liquidez do período','liquidez projetada até 31/12')):
+            break
+        partes.append(pagina)
+    texto = "\n".join(partes)
+    if texto.count('(=) liquidez projetada')!=2:
+        raise ValueError("Faltam os dois cenários completos da Prefeitura.")
+    if 'prefeitura' not in texto or not any(rotulo in texto for rotulo in (
+        'todas as fontes tesouro • 01 + 91', 'todas as fontes tesouro (01 + 91)')):
         raise ValueError
     linhas=texto.splitlines()
     def par(label, i=0):
-        linha=[l for l in linhas if l.startswith(label+' ')][i]
+        candidatas=[l for l in linhas if l.startswith(label+' ')]
+        if len(candidatas)<=i:
+            raise ValueError("Linha financeira ausente no PDF.")
+        linha=candidatas[i]
         a,b=linha[len(label):].split()
         if not all(re.fullmatch(r'-?[0-9.]+,[0-9]{2}', x) for x in (a,b)):
             raise ValueError
