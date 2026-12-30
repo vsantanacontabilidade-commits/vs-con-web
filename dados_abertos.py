@@ -111,13 +111,13 @@ def converter_arquivo(data, tipo=None):
                     "Use uma aba intitulada Receitas, Despesas ou RCL para a base escolhida."
                 )
             df = book.parse(abas[0], dtype=str, keep_default_na=False)
-    elif data.lstrip().startswith((b"{", b"[")):
+    elif data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith((b"{", b"[")):
         obj = json.loads(data)
         if isinstance(obj, dict):
             obj = next(
                 (
                     obj[k]
-                    for k in ("items", "data", "dados", "receitas", "despesas")
+                    for k in ((tipo, "items", "data", "dados") if tipo else ("items", "data", "dados", "receitas", "despesas"))
                     if k in obj
                 ),
                 None,
@@ -355,6 +355,7 @@ def arquivo_municipal(slug, municipio, ano, tipo):
             return buf.getvalue()
 
     html = ler(pagina, 4_000_000).decode("utf-8", errors="replace")
+    partes, status = {}, {}
     for url in links_movimentos(html, pagina, tipo, ano)[:3]:
         try:
             base = ler_base(
@@ -362,10 +363,15 @@ def arquivo_municipal(slug, municipio, ano, tipo):
                 tipo,
                 dict(ano=ano, mun_nome=municipio, inicio=1, fim=12, tcesp={}),
             )
-            return base
-        except (ValueError, requests.RequestException):
+            for chave, trecho in base["partes"].items():
+                if chave not in partes:
+                    partes[chave] = trecho
+                    status[chave] = base["status"][chave]
+            if len(partes) == 12:
+                break
+        except (ValueError, requests.RequestException, KeyError, TypeError, OverflowError):
             continue
-    return {}
+    return tcesp.montar(partes,status,12) if partes else {}
 
 
 @st.cache_data(ttl=3600, max_entries=1, show_spinner=False)
