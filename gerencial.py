@@ -52,6 +52,39 @@ def subtracao(a, b):
     return f"{fmt(a)} - {parcela}"
 
 
+def conferir_natureza(a, code):
+    """Recupera somente colunas ausentes com os saldos da mesma linha do Anexo 1."""
+    from decimal import Decimal
+    linha = a.loc[a.cod_conta.eq(code)]
+    padroes = [r"DOTAÇÃO INICIAL.*", r"DOTAÇÃO ATUALIZADA.*",
+               r"DESPESAS EMPENHADAS ATÉ O BIMESTRE.*",
+               r"DESPESAS LIQUIDADAS ATÉ O BIMESTRE.*",
+               r"DESPESAS PAGAS ATÉ O BIMESTRE.*",
+               r"SALDO \(g\) = \(e-f\)", r"SALDO \(i\) = \(e-h\)"]
+    dados = []
+    for padrao in padroes:
+        serie = linha.loc[linha.coluna.str.fullmatch(padrao, case=False, na=False), "valor"]
+        if len(serie) > 1 or serie.isna().any():
+            return [f.cel(linha, code, x) for x in padroes[:5]], "conflito"
+        dados.append(Decimal(str(serie.iloc[0])) if len(serie) else None)
+    ini, dot, emp, liq, pago, sg, si = dados
+    candidatos = [x+y for x,y in ((emp,sg),(liq,si)) if x is not None and y is not None]
+    if dot is None and len(candidatos) == 2:
+        dot = candidatos[0]
+    if dot is not None:
+        if any(v != dot for v in candidatos):
+            return dados[:5], "conflito"
+        if emp is None and sg is not None:
+            emp = dot - sg
+        if liq is None and si is not None:
+            liq = dot - si
+    ordem = [x for x in (dot, emp, liq, pago) if x is not None]
+    if any(x < 0 for x in ordem) or ordem != sorted(ordem, reverse=True):
+        return dados[:5], "conflito"
+    saida = [ini, dot, emp, liq, pago]
+    return saida, "recuperado" if saida != dados[:5] else ""
+
+
 def quadros(
     d, rgf, b, ref, saldos=None, ano=None, leg=None, cenario=None, taxa_projecao=None
 ):
@@ -143,22 +176,17 @@ def quadros(
         ("Correntes", "DespesasCorrentes"),
         ("De capital", "DespesasDeCapital"),
     ]:
-        despesas.append(
-            [
-                label,
-                *[
-                    fmt(ler(code, col))
-                    for col in (
-                        "DOTAÇÃO INICIAL",
-                        "DOTAÇÃO ATUALIZADA",
-                        "DESPESAS EMPENHADAS ATÉ",
-                        "DESPESAS LIQUIDADAS ATÉ",
-                        "DESPESAS PAGAS ATÉ",
-                    )
-                ],
-            ]
-        )
+        valores, situacao = conferir_natureza(a, code)
+        despesas.append([label, *map(fmt, valores)])
+        if situacao == "recuperado":
+            nota += f" {label}: recomposição pelos saldos (g) e/ou (i) do Anexo 1."
+        elif situacao == "conflito":
+            nota += f" {label}: confira os saldos e estágios do Anexo 1."
     despesas.append(["Total declarado", *map(fmt, [fix, dot, emp, liq, pago])])
+    ausentes = [nome for i,nome in enumerate(("fixada","atualizada","empenhada","liquidada","paga"),1)
+                if any(linha[i] == "—" for linha in despesas)]
+    if ausentes:
+        nota += " Sem valor confirmado em parte do quadro para a despesa " + ", ".join(ausentes) + "."
     q2 = (
         "Despesas por natureza",
         ["Categoria", "Fixada", "Atualizada", "Empenhada", "Liquidada", "Paga"],
@@ -1012,6 +1040,11 @@ def complementar_saldos(p, saldos):
     valores = dict(saldos)
     if p.get("orgao") or p.get("filtro_fonte") or p.get("inicio") != 1:
         return valores
+    inicial = matriz.recorte(p, p["fim"], 5)
+    if inicial is not None and valores.get(ap.DESPESAS[0]) is None:
+        fixada = inicial.loc[inicial.grupo.eq("des"), "inicial"]
+        if not fixada.empty and fixada.notna().all():
+            valores[ap.DESPESAS[0]] = int(fixada.sum()) / 100
     df = matriz.recorte(p,p["fim"])
     if df is None:
         return valores
@@ -1032,12 +1065,13 @@ def completar_execucao(p,saldos):
         return dados
     v,_,completos,_=recortar(p)
     for key,nome in (("Total - Atualizada","Previsão atualizada"),
+                     (ap.DESPESAS[0],"Dotação fixada"),
                      (ap.DESPESAS[1],"Dotação atualizada"),
                      ("Total - Arrecadada","Receita arrecadada"),
                      *zip(ap.DESPESAS[2:],("Empenhada","Liquidada","Paga"))):
         if dados.get(key) is not None or v.get(nome) is None:
             continue
-        if nome in completos or nome in ("Previsão atualizada","Dotação atualizada"):
+        if nome in completos or nome in ("Previsão atualizada","Dotação fixada","Dotação atualizada"):
             dados[key]=v[nome]
     return dados
 
@@ -1872,6 +1906,7 @@ def recortar(p):
                     valores = dict(
                         zip(["Empenhada", "Liquidada", "Paga"], map(total, [3, 4, 5]))
                     )
+                    totais["Dotação fixada"] = total(0)
                     totais["Dotação atualizada"] = total(1)
                 notas.append(tipo.capitalize() + " dos saldos acumulados.")
         if not valores:
@@ -1914,6 +1949,21 @@ def recortar(p):
                 mes = sub[sub.competencia.eq(f"{fim:02d}/{p['ano']}")]
                 if not mes.empty:
                     mensal[nome] = int(mes[col].sum()) / 100
+        if (k == "des" and completo and tabela is not None and not tabela.empty
+                and any(x is None for x in valores.values())
+                and not p.get("tcesp", {}).get(tipo, pd.DataFrame()).empty):
+            # Mesma seleção, sem a planilha. Só unir séries com estágio comum conciliado.
+            mov, meses, cobertura, _ = recortar(dict(p, quadros={}, msc_mensal=None))
+            conhecidos = {x:v for x,v in valores.items() if v is not None}
+            if any(conhecidos.values()) and all(x in cobertura and mov[x] == v for x,v in conhecidos.items()):
+                candidato = {x:mov[x] if v is None and x in cobertura else v
+                             for x,v in valores.items()}
+                ordem = [x for x in candidato.values() if x is not None]
+                if candidato != valores and min(ordem) >= 0 and ordem == sorted(ordem, reverse=True):
+                    novos = [x for x in candidato if valores[x] is None and candidato[x] is not None]
+                    mensal.update({x:meses[x] for x in novos if x in meses})
+                    valores = candidato
+                    notas.append("Estágios conciliados com os movimentos mensais: " + ", ".join(novos) + ".")
         totais.update(valores)
         if completo:
             for nome, v in valores.items():
