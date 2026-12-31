@@ -42,17 +42,76 @@ def limite():
     return threading.Lock(), [0.0]
 
 
-@st.cache_data(ttl=900, show_spinner=False)
-def consultar(ibge, ano, per, poder="", freq="B"):
-    # O cache de curta duração é invalidado pelo comando Atualizar consulta.
-    return consultar_oficial(ibge, ano, per, poder, freq, True)
+def entidade_municipal(df, ibge, ano, per, poder, freq):
+    """O mesmo IBGE pode conter declarações de consórcios e da Prefeitura."""
+    if df is None or df.empty:
+        return pd.DataFrame()
+    for campo, esperado in (("cod_ibge", ibge), ("exercicio", ano),
+                            ("periodo", per), ("periodicidade", freq)):
+        if campo not in df or not df[campo].astype(str).eq(str(esperado)).all():
+            raise ValueError("Demonstrativo fora do período ou município solicitado")
+    if poder and ("co_poder" not in df or not df.co_poder.fillna("").eq(poder).all()):
+        raise ValueError("Poder divergente no RGF")
+    if "instituicao" not in df:
+        raise ValueError("Instituição não identificada")
+    nomes = df.instituicao.fillna("").astype(str)
+    def normalizar(nome):
+        import unicodedata
+        texto = unicodedata.normalize("NFKD", nome.casefold())
+        return " ".join("".join(c for c in texto if not unicodedata.combining(c)).split())
+    prefixos = ("camara ",) if poder == "L" else ("prefeitura ", "municipio de ", "municipio da ", "municipio do ")
+    validos = {nome: normalizar(nome) for nome in nomes.unique()}
+    validos = {k:v for k,v in validos.items() if v.startswith(prefixos)}
+    if not validos:
+        return df.iloc[:0].copy()
+    if len(set(validos.values())) != 1:
+        raise ValueError("Mais de uma instituição compatível no demonstrativo")
+    mask = nomes.isin(validos)
+    return df if mask.all() else df.loc[mask].copy()
+
+
+class _SemCache(Exception):
+    """Dados vazios ou de reserva precisam de nova verificação na próxima consulta."""
+
+
+@st.cache_data(ttl=180, max_entries=48, show_spinner=False)
+def _consulta_curta(ibge, ano, per, poder, freq, _forcar=False):
+    tipo = ("rgf_" + freq + poder) if poder else "rreo"
+    dados = db.consulta(
+        ibge, ano, per, tipo, lambda: _obter(ibge, ano, per, poder, freq), _forcar
+    )
+    dados = entidade_municipal(dados, ibge, ano, per, poder, freq)
+    if dados.empty or dados.attrs.get("reserva"):
+        raise _SemCache(dados)
+    return dados
 
 
 def consultar_oficial(ibge, ano, per, poder="", freq="B", forcar=False):
-    tipo = ("rgf_" + freq + poder) if poder else "rreo"
-    return db.consulta(
-        str(ibge), ano, per, tipo, lambda: _obter(ibge, ano, per, poder, freq), forcar
-    )
+    args = (str(ibge), ano, per, poder, freq)
+    if forcar:
+        _consulta_curta.clear(*args)
+    try:
+        return _consulta_curta(*args, _forcar=forcar)
+    except _SemCache as exc:
+        return exc.args[0]
+
+
+def consultar(ibge, ano, per, poder="", freq="B"):
+    # Os botões Atualizar invalidam a mesma chave usada pelos demais quadros.
+    try:
+        return _consulta_curta(str(ibge), ano, per, poder, freq, _forcar=True)
+    except _SemCache as exc:
+        return exc.args[0]
+
+
+def _invalidar(ibge=None, ano=None, per=None, poder="", freq="B"):
+    if ibge is None:
+        _consulta_curta.clear()
+    else:
+        _consulta_curta.clear(str(ibge), ano, per, poder, freq)
+
+
+consultar.clear = _invalidar
 
 
 def _obter(ibge, ano, per, poder="", freq="B"):
@@ -109,7 +168,7 @@ def _demonstrativo_oficial(ibge, ano, per, poder, freq, modelo=None):
         params["offset"] = len(rows)
     else:
         raise ValueError()
-    df = pd.DataFrame(rows)
+    df = entidade_municipal(pd.DataFrame(rows), ibge, ano, per, poder, freq)
     if not df.empty:
         df["valor"] = pd.to_numeric(df.valor, errors="raise")
         for c in ["anexo", "conta", "cod_conta", "coluna"]:
