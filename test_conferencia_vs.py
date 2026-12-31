@@ -161,5 +161,65 @@ class Buscas(unittest.TestCase):
                 g.extrato_entregas.__wrapped__("1",2025)
 
 
+class QualidadeFiscal(unittest.TestCase):
+    def base(self):
+        return pd.DataFrame([dict(cod_ibge=3557105,exercicio=2026,periodo=5,
+            periodicidade="B",instituicao=nome,valor=v) for nome,v in [
+            ("Consórcio de Turismo",355043.10),("Prefeitura Municipal de Votuporanga - SP",593093748.16)]])
+
+    def test_prefeitura_e_consorcio(self):
+        df=self.base()
+        args=("3557105",2026,5,"","B")
+        self.assertEqual(fiscal.entidade_municipal(df,*args).valor.tolist(),[593093748.16])
+        self.assertTrue(fiscal.entidade_municipal(df.iloc[:1],*args).empty)
+        with self.assertRaises(ValueError):
+            fiscal.entidade_municipal(df,"3500204",*args[1:])
+        df.loc[0,"instituicao"]="Prefeitura de outro município"
+        with self.assertRaises(ValueError):
+            fiscal.entidade_municipal(df,*args)
+
+    def test_poder_legislativo(self):
+        df=self.base().assign(periodicidade="Q",periodo=2,co_poder="L")
+        df.loc[0,"instituicao"]="Câmara de Vereadores de Votuporanga - SP"
+        self.assertEqual(len(fiscal.entidade_municipal(df,3557105,2026,2,"L","Q")),1)
+        with self.assertRaises(ValueError):
+            fiscal.entidade_municipal(df,3557105,2026,2,"E","Q")
+
+    def test_cache_e_reconsulta(self):
+        args=("3557105",2026,5,"","B")
+        fiscal.consultar.clear(*args)
+        self.addCleanup(fiscal.consultar.clear,*args)
+        df=self.base()
+        reserva=df.copy()
+        reserva.attrs["reserva"]=True
+        with patch.object(base_fiscal,"consulta",side_effect=[pd.DataFrame(),reserva,df,df,df]) as fonte:
+            self.assertTrue(fiscal.consultar(*args).empty)
+            self.assertTrue(fiscal.consultar(*args).attrs["reserva"])
+            d=fiscal.consultar_oficial(*args)
+            self.assertEqual(len(d),1)
+            d["valor"]=0
+            self.assertEqual(fiscal.consultar(*args).valor.iloc[0],593093748.16)
+            self.assertEqual(fonte.call_count,3)
+            fiscal.consultar.clear(*args)
+            fiscal.consultar(*args)
+            self.assertEqual(fonte.call_count,4)
+            fiscal.consultar_oficial(*args,forcar=True)
+            self.assertEqual(fonte.call_count,5)
+
+    def test_parcial_preserva_importacao(self):
+        import coleta
+        p=dict(ibge="teste",ano=2026,fim=10,mun_nome="Teste")
+        base=pd.DataFrame({"centavos":[100]})
+        partes={(m,t):base for m in (8,9) for t in tcesp.TIPOS}
+        status={k:"Oficial" for k in partes}
+        status[9,"receitas"]="Importado XML"
+        antigo=dict(p,consultado=True,tcesp=tcesp.montar(partes,status,10))
+        with patch.object(coleta,"Busca") as busca,patch.object(coleta,"interromper"),patch.object(coleta.st,"session_state",{}):
+            coleta.iniciar("teste",p,antigo)
+            self.assertEqual(set(busca.call_args.args[2]["tcesp"]),{(9,"despesas"),(8,"receitas")})
+            self.assertIn((9,"receitas"),p["tcesp"]["partes"])
+            self.assertEqual(len(antigo["tcesp"]["partes"]),4)
+
+
 if __name__=="__main__":
     unittest.main()
