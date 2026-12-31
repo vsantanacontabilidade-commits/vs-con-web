@@ -16,52 +16,73 @@ from municipios import MUNICIPIOS
 PDFS = dict(zip((2, 6, 8, 10), ["https://www.tce.sp.gov.br/sites/default/files/legislacao/COMUNICADO-SDG-26-2026-%20Alertas%201%20Bimestre_disponibilizado%20no%20dia%2001%20de%20junho%20de%202026.pdf","https://www.tce.sp.gov.br/sites/default/files/legislacao/Comunicado%20SDG%2042-2026%20-%20Alertas%203-BIM_disponibilizado%20no%20dia%2018%20de%20agosto%20de%202026.pdf","https://www.tce.sp.gov.br/sites/default/files/legislacao/Comunicado%20SDG%2055-2026%20-%20Alertas%20-%204%20Bim_disponibilizado%20no%20dia%2027%20de%20outubro%20de%202026.pdf","https://www.tce.sp.gov.br/sites/default/files/legislacao/Comunicado%20SDG%2063-2026%20-%20Alertas%20-%205%20Bim.pdf"]))
 PDFS[4] = "https://www.tce.sp.gov.br/sites/default/files/legislacao/COMUNICADO-SDG-36-2026-%20Alertas%202%20Bimestre_disponibilizado%20no%20dia%2007%20de%20julho%20de%202026.pdf"
 SDG = {2:26, 4:36, 6:42, 8:55, 10:63}
-# Processo TC e meses com inciso I adicional ao V.
-INDICE = {
-    "3502903": ("3745", (2,)),
-    "3507001": ("3679", (2,)),
-    "3510302": ("3849", (2,6)),
-    "3521002": ("3843", (2,6,8,10)),
-    "3522307": ("3632", (2,8,10)),
-    "3552205": ("3581", ()),
-    "3554003": ("3613", (2,8,10)),
-    "3557006": ("3629", (2,6,8,10)),
-}
+PUBLICACOES = {2025: {4: (41, 'https://www.tce.sp.gov.br/sites/default/files/legislacao/COMUNICADO%20SDG%2041-2025%20-%20Alertas%202Bim_disponibilizado%20no%20dia%2014%20de%20junho%20de%202025.pdf'), 6: (48, 'https://www.tce.sp.gov.br/sites/default/files/legislacao/COMUNICADO-SDG-48-2025-JUNHO_disponibilizado%20no%20dia%2013%20de%20agosto%20de%202025.pdf'), 8: (57, 'https://www.tce.sp.gov.br/sites/default/files/legislacao/COMUNICADO-SDG-57-2025-OUTUBRO_disponibilizado%20no%20dia%2010%20de%20outubro%20de%202025.pdf'), 10: (75, 'https://www.tce.sp.gov.br/sites/default/files/legislacao/Comunicado%20SDG%2075-2025%20-%20Alertas%205-BIM%20CORRIGIDO.pdf')},
+                2026: {m:(n,PDFS[m]) for m,n in SDG.items()}}
 CAMPOS = ["IBGE","Ano","Mês","Órgão","Processo","Inciso","Situação","Documento"]
 MESES = "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro".split()
 
 def normal(s):
     return " ".join(unicodedata.normalize("NFKD",s).encode("ascii","ignore").decode().upper().split())
 
-def linhas_oficiais(texto):
+def linhas_oficiais(texto, ano, mes):
+    """Somente ocorrências expressas no comunicado do bimestre solicitado."""
+    numero = PUBLICACOES[ano][mes][0]
     texto = normal(texto)
-    if "ALERTA AOS PREFEITOS" not in texto:
+    if not re.search(rf"COMUNICADO SDG N\D{{0,5}}0*{numero}\s*/\s*{ano}\b",texto[:400]):
         return {}
-    dados = {}
-    # Preferir nomes longos para que nomes curtos, por exemplo,
-    # não sejam associados a registros de outras cidades.
+    pessoal=(ano,mes)==(2026,4)
+    periodo="1" if pessoal else str(mes//2)
+    tipo="QUADRIMESTRE" if pessoal else "BIMESTRE"
+    cab = re.search(rf"SISTEMA AUDESP\D{{0,8}}{periodo}\s*[Oº°]?\s*{tipo}\s+(?:DE )?{ano}\b",texto)
+    if not cab or "ALERTA AOS PREFEITOS" not in texto[cab.end():cab.end()+160]:
+        return {}
+    corpo=texto[cab.end():].split("SISTEMA AUDESP")[0]
+    corpo=re.sub(r"(?<=[A-Z])(?=\d+\s+\d+/989/)", " ", corpo)
+    corpo=re.sub(r"\bD[' ]?OESTE\b", "D OESTE", corpo)
+    corpo=re.sub(r"\bD[' ]?ALHO\b", "D ALHO", corpo)
+    corpo=re.sub(r"(,\d{2})(?=\d+\s+\d+/989/)",r"\1 ",corpo)
     codigos={normal(nome):info["ibge"] for nome,info in MUNICIPIOS.items()}
     nomes="|".join(map(re.escape,sorted(codigos,key=len,reverse=True)))
-    padrao=r"\b(\d+)/989/26\s+("+nomes+r")\s+([A-Z .'-]{3,90}?)\s+(I\s*,\s*V|V|I)(?=\s+\d|\s+ORDEM|$)"
-    for m in re.finditer(padrao,texto):
-        cod=codigos[m[2]]
-        if cod in INDICE and m[1]!=INDICE[cod][0]:
-            continue
-        dados[cod]=(m[1],m[4].replace(" ","").split(","))
-    return dados
+    cabeca=r"\b\d+\s+(\d+/989/\d{2})\s+("+nomes+r")\b"
+    dados={}
+    conflito=set()
+    def guardar(org,m,incisos):
+        chave=(codigos[m[2]],org)
+        item=(m[1],incisos)
+        if chave in dados and dados[chave]!=item:
+            conflito.add(chave)
+        dados[chave]=item
+    if pessoal:
+        if "INCISO II" not in corpo[:240] or "PESSOAL" not in corpo[:240]:
+            return {}
+        for m in re.finditer(cabeca+r"\s+[A-Z .'-]{3,110}?\s+\d{1,2},\d{2}(?=\s|$)",corpo):
+            guardar("Prefeitura",m,["II"])
+        return {k:v for k,v in dados.items() if k not in conflito}
+    alertas,sep,resto=corpo.partition("MUNICIPIOS QUE DEIXARAM DE ENVIAR O BALANCETE CONTABIL")
+    for m in re.finditer(cabeca+r"\s+[A-Z .'-]{3,110}?\s+((?:III|I)\s*,\s*V|III|V|I)(?=\s+\d|\s+ORDEM|\s*$)",alertas):
+        guardar("Prefeitura",m,m[3].replace(" ","").split(","))
+    if sep:
+        pre,_,outros=resto.partition("CAMARAS MUNICIPAIS E ENTIDADES")
+        for m in re.finditer(cabeca,pre):
+            guardar("Prefeitura",m,["Balancete"])
+        cam=re.search(r"1\.\s*CAMARAS MUNICIPAIS(.*?)(?:2\.\s*ENTIDADES|ORDEM PROCESSO MUNICIPIO ENTIDADE|$)",outros)
+        if cam:
+            bloco=cam[1].split("2.")[0]
+            if "PRESIDENTE DA CAMARA" in bloco:
+                for m in re.finditer(cabeca,bloco):
+                    guardar("Câmara",m,["Balancete"])
+    return {k:v for k,v in dados.items() if k not in conflito}
+
 
 @st.cache_data(ttl=3600,show_spinner=False)
-def buscar(mes):
-    try:
-        return baixar(mes)
-    except Exception:
-        return {}
+def buscar(mes,ano):
+    return baixar(mes,ano)
 
 
-def baixar(mes):
+def baixar(mes,ano):
     import previa
     import pypdfium2
-    with requests.get(PDFS[mes],timeout=(2,4),stream=True) as resposta:
+    with requests.get(PUBLICACOES[ano][mes][1],timeout=(3,8),stream=True) as resposta:
         resposta.raise_for_status()
         buf = bytearray()
         for bloco in resposta.iter_content(65536):
@@ -74,38 +95,52 @@ def baixar(mes):
             with closing(doc[i]) as pagina:
                 with closing(pagina.get_textpage()) as page:
                     textos.append(page.get_text_bounded())
-    return linhas_oficiais(" ".join(textos))
+    return linhas_oficiais(" ".join(textos),ano,mes)
 
-def localizar(p,consulta=buscar):
-    perfil = tcesp.categoria(p["orgao"]) if p.get("orgao") else "Consolidado"
-    cod = str(p["ibge"])
-    if (p["ano"]!=2026 or perfil not in ("Prefeitura","Consolidado")
-        or MUNICIPIOS.get(p["mun_nome"],{}).get("ibge") != cod):
-        return {}
-    proc, meses_i = INDICE.get(cod,(None,()))
+@st.cache_data(show_spinner=False)
+def indice_sdg():
+    from pathlib import Path
+    dados={}
+    arquivo=Path(__file__).with_name("sdg_verificados.csv")
+    if not arquivo.exists():
+        return dados
+    with arquivo.open(encoding="utf8") as arq:
+        for linha in csv.DictReader(arq,delimiter=";"):
+            for chave,valor in linha.items():
+                if chave=="IBGE" or not valor:
+                    continue
+                ano,mes=map(int,chave.split("/"))
+                for item in valor.split("|"):
+                    perfil,proc,codigo=item.split(":")
+                    org={"P":"Prefeitura","C":"Câmara"}[perfil]
+                    dados.setdefault((ano,mes),{})[linha["IBGE"],org]=(proc,codigo.split(","))
+    return dados
+
+
+def localizar(p,respostas):
+    perfil=tcesp.categoria(p["orgao"]) if p.get("orgao") else "Consolidado"
+    cod=str(p["ibge"])
+    ano=p["ano"]
     registros={}
-    for m in SDG:
+    if MUNICIPIOS.get(p["mun_nome"],{}).get("ibge")!=cod:
+        return {}
+    for m,(numero,_) in PUBLICACOES.get(ano,{}).items():
         if not p["inicio"]<=m<=p["fim"]:
             continue
-        if m==4:
-            # O título do bloco RRO diverge do preâmbulo. Somente o RGF tem data inequívoca.
-            if cod=="3510302":
-                registros[m,"Prefeitura",proc+"/989/26","II"]=("A verificar","SDG 36/26 • pessoal 49,15%")
-            continue
-        incisos = None
-        try:
-            incisos = consulta(m).get(cod)
-        except Exception:
-            pass
-        processo=proc
-        if isinstance(incisos,tuple):
-            processo,incisos=incisos
-        if not processo:
-            continue
-        origem = "PDF" if incisos else "índice conferido"
-        for inciso in incisos or (["I","V"] if m in meses_i else ["V"]):
-            registros[m,"Prefeitura",processo+"/989/26",inciso] = ("A verificar",f"SDG {SDG[m]}/26 • {origem}")
+        for org in ("Prefeitura","Câmara"):
+            if perfil not in ("Consolidado",org):
+                continue
+            item=respostas.get(m,{}).get((cod,org))
+            fonte="PDF"
+            if not respostas.get(m):
+                item=indice_sdg().get((ano,m),{}).get((cod,org))
+                fonte="índice da publicação"
+            if item:
+                proc,incisos=item
+                for inciso in incisos:
+                    registros[m,org,proc,inciso]=("A verificar",f"SDG {numero}/{ano} - {fonte}")
     return registros
+
 
 def conciliar(p, registros, arquivo):
     saida = dict(registros)
@@ -137,24 +172,25 @@ def painel(p):
     from concurrent.futures import ThreadPoolExecutor
     def obter(m):
         try:
-            return buscar(m)
+            return buscar(m,p["ano"])
         except Exception:
             return {}
-    meses = [m for m in SDG if m!=4 and p["inicio"]<=m<=p["fim"]]
+    publicacoes=PUBLICACOES.get(p["ano"],{})
+    meses = [m for m in publicacoes if p["inicio"]<=m<=p["fim"]]
     respostas = {}
-    if p["ano"]==2026 and (not p.get("orgao") or tcesp.categoria(p["orgao"])=="Prefeitura"):
+    if not p.get("orgao") or tcesp.categoria(p["orgao"]) in ("Prefeitura","Câmara"):
         with ThreadPoolExecutor(max_workers=2) as pool:
             respostas=dict(zip(meses,pool.map(obter,meses)))
-    registros=localizar(p,respostas.get)
+    registros=localizar(p,respostas)
     chave=f"atce_{p['ibge']}_{p['ano']}_{p['inicio']}_{p['fim']}_{p.get('orgao','')}"
-    with st.expander("TCESP • verificar alertas e informar baixas"):
+    with st.expander("TCESP - verificar alertas e informar baixas"):
         st.caption("Pesquisa parcial dos incisos I e V das Prefeituras. A publicação comprova a emissão. Confirme a situação com o processo e os documentos do órgão. O controle enviado vale nesta sessão.")
         if p["ano"]==2026 and p["inicio"]<=4<=p["fim"]:
-            st.caption("SDG 36/26 • preâmbulo de 2026 e tabela do 2º bimestre com ano 2025. Bloco bimestral excluído até confirmação.")
-        for m in SDG if p["ano"]==2026 else []:
+            st.caption("SDG 36/26 - preâmbulo de 2026 e tabela do 2º bimestre com ano 2025. Bloco bimestral excluído até confirmação.")
+        for m,(numero,url) in publicacoes.items():
             if not p["inicio"]<=m<=p["fim"]:
                 continue
-            st.markdown(f"[SDG {SDG[m]}/2026 • {MESES[m-1]}]({PDFS[m]})")
+            st.markdown(f"[SDG {numero}/{p['ano']} - {MESES[m-1]}]({url})")
         st.caption("Para complementar qualquer órgão, informe uma linha por ocorrência, mês numérico, órgão como na consulta e situação Pendente, Resolvido ou A verificar. Indique o documento.")
         buf=io.StringIO()
         w=csv.writer(buf,delimiter=";")
@@ -162,17 +198,19 @@ def painel(p):
         for campos,valor in registros.items():
             w.writerow([p["ibge"],p["ano"],*campos,*valor])
         st.download_button("Modelo de controle de alertas",buf.getvalue().encode("utf-8-sig"),"TCESP_alertas.csv",key=chave+"_modelo",on_click="ignore")
-        arq=st.file_uploader("Controle de alertas • CSV separado por ponto e vírgula",type="csv",key=chave,max_upload_size=1)
+        arq=st.file_uploader("Controle de alertas - CSV separado por ponto e vírgula",type="csv",key=chave,max_upload_size=1)
         if arq:
             try:
                 registros=conciliar(p,registros,arq.getvalue())
             except (ValueError,csv.Error) as erro:
                 st.error(f"Controle não aplicado. {erro}")
     linhas=[[f"{m:02d}/{p['ano']}",org,proc,inc,sit,doc] for (m,org,proc,inc),(sit,doc) in sorted(registros.items())]
-    return ("TCESP • acompanhamento por órgão, todas as fontes",
+    return ("TCESP - acompanhamento por órgão, todas as fontes",
             ["Período","Órgão","Processo","Inciso","Situação","Evidência"],
             linhas or [["—","—","—","—","Sem registro no recorte","Cobertura parcial"]],
-            "Cobertura parcial. SDG 26, 42, 55 e 63/2026, incisos I e V das Prefeituras. SDG 36/26 apenas pessoal do 1º quadrimestre. Outras ocorrências e baixas dependem do controle documental. Ausência de registro não comprova regularidade.")
+            ("Comunicados lidos para " + ", ".join(f"{m:02d}/{p['ano']}" for m in meses if respostas.get(m)) + ". "
+             if any(respostas.values()) else "Sem leitura direta de comunicado para o recorte. ")
+            + "Cobertura parcial. Índice histórico quando indicado na evidência. A publicação registra a situação na emissão. Confira eventuais regularizações com o órgão.")
 
 def minuta(p,paginas,alertas,parecer,tc):
     hoje=datetime.now(ZoneInfo("America/Sao_Paulo"))
@@ -222,7 +260,7 @@ def minuta(p,paginas,alertas,parecer,tc):
     pend.extend(avisos)
     if avisos:
         acoes.append("Conferir in loco os relatórios de alerta, as respostas e eventuais decisões do Tribunal.")
-    if not any(r[4]=='Pendente' for r in tc[2]):
+    if not avisos:
         pend.append("Cobertura parcial do TCESP. Conferir o histórico do órgão e as respostas ao Tribunal.")
     if pend:
         acoes.append("Conferir as pendências in loco com a equipe responsável e registrar os documentos que fundamentam a validação.")
@@ -429,7 +467,10 @@ def descrever_alertas(linhas):
             grupos.setdefault((org,proc,inc,sit,doc if sit=="Pendente" else ""),[]).append(mes)
     saida=[]
     for (org,proc,inc,sit,doc),meses in grupos.items():
+        if inc=="Balancete":
+            saida.append(f"O TCE-SP registrou falta de envio do balancete da {org} em {', '.join(meses)} no processo {proc}. Conferir a regularização junto ao órgão.")
+            continue
         assunto=motivos.get(inc,"consultar o teor do apontamento")
         situacao="Pendência informada em "+doc+"." if doc else "Situação a verificar."
-        saida.append(f"Alerta TCE-SP • {org}, processo {proc}, {', '.join(meses)}. Inciso {inc} do art. 59, § 1º, da LRF — {assunto}. {situacao}")
+        saida.append(f"Alerta do TCE-SP para a {org}, processo {proc}, {', '.join(meses)}. Inciso {inc} do art. 59, § 1º, da LRF — {assunto}. {situacao}")
     return saida
