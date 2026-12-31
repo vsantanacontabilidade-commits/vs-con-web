@@ -97,7 +97,7 @@ def baixar(mes,ano):
                     textos.append(page.get_text_bounded())
     return linhas_oficiais(" ".join(textos),ano,mes)
 
-@st.cache_data(show_spinner=False)
+@st.cache_resource(show_spinner=False)
 def indice_sdg():
     from pathlib import Path
     dados={}
