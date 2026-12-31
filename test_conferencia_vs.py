@@ -221,5 +221,50 @@ class QualidadeFiscal(unittest.TestCase):
             self.assertEqual(len(antigo["tcesp"]["partes"]),4)
 
 
+
+class Balanco(unittest.TestCase):
+    def test_importacao_e_recorte(self):
+        import dados_abertos as da, orcamento as orc
+        csv = """municipio;ano;mes;orgao;evento;vl_despesa;cd_fonte_recurso;ds_fonte_recurso;fonte_stn
+Adolfo;2026;1;Instituto;Empenho;100,00;1;Tesouro;1.500
+Adolfo;2026;1;Instituto;Liquidação;90,00;01;01 - Tesouro;1.500
+Adolfo;2026;1;Instituto;Pagamento;80,00;01;Tesouro;1.500
+Adolfo;2026;1;Prefeitura;Empenho;20,00;01;Tesouro;1.500
+Adolfo;2026;1;Instituto;Empenho;30,00;02;Estado;1.501"""
+        p=dict(ano=2026, inicio=1, fim=1, mun_nome="Adolfo", tcesp={}, orgao="Instituto",
+               filtro_fonte=("Fonte STN","1.500"))
+        p["tcesp"]=da.ler_base(csv.encode(),"despesas",p)
+        self.assertEqual(g.an.por_grupo(p,"des",g.classificar)[0][2][0],["01","—","—","100,00","90,00","80,00"])
+        tab=pd.DataFrame([[11000,12000,0,10000,None,None]],columns=orc.CAMPOS["des"])
+        tab["Órgão"]="Instituto"
+        tab["Fonte STN"]="1.500"
+        p["quadros"]={"des":tab}
+        v=g.recortar(p)[0]
+        self.assertEqual((v["Dotação fixada"],v["Liquidada"],v["Paga"]),(110,90,80))
+        p["fim"]=2
+        self.assertIsNone(g.recortar(p)[0]["Paga"])
+        p["fim"]=1
+        tab.loc[0,orc.CAMPOS["des"][3]]=9900
+        self.assertIsNone(g.recortar(p)[0]["Paga"])
+
+    def test_recomposicao(self):
+        a=pd.DataFrame(dict(cod_conta=["X"]*4,coluna=["DOTAÇÃO ATUALIZADA (e)",
+            "SALDO (g) = (e-f)","SALDO (i) = (e-h)","DESPESAS PAGAS ATÉ O BIMESTRE (j)"],
+            valor=[100,20,30,50]))
+        self.assertEqual(g.conferir_natureza(a,"X"),([None,100,80,70,50],"recuperado"))
+        self.assertEqual(g.conferir_natureza(pd.concat([a,a]),"X")[1],"conflito")
+        a.loc[3,"valor"]=90
+        self.assertIsNone(g.conferir_natureza(a,"X")[0][2])
+
+    def test_fixada(self):
+        df=pd.DataFrame(dict(grupo=["des","rec"],inicial=[123,99],ibge=["1","1"]))
+        p=dict(inicio=1,fim=10,ibge="1",matriz={(10,"msc5"):df})
+        k=g.ap.DESPESAS[0]
+        self.assertEqual(g.complementar_saldos(p,{})[k],1.23)
+        self.assertEqual(g.complementar_saldos(p,{k:0})[k],0)
+        for campo in (dict(ibge="2"),dict(orgao="Instituto"),dict(filtro_fonte=("Fonte de recurso","01"))):
+            self.assertEqual(g.complementar_saldos(dict(p,**campo),{}),{})
+
+
 if __name__=="__main__":
     unittest.main()
