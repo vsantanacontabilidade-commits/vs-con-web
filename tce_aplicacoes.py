@@ -15,7 +15,9 @@ FUNDO = "Fundeb • execução"
 FOLHA = "Fundeb • remuneração"
 ETI = "ETI • Fundeb"
 PREJ = "Análise prejudicada"
+ENSINO = "Ensino • MDE"
 PADROES = {
+    ENSINO: r"\b(?:MDE|MANUTENCAO E DESENVOLVIMENTO DO ENSINO|APLICACAO (?:DOS RECURSOS PROPRIOS )?(?:EM|NO) ENSINO)\b(?!.*FUNDEB)",
     SAUDE: r"\b(?:ASPS|ACOES E SERVICOS PUBLICOS DE SAUDE|APLICACAO (?:DOS RECURSOS PROPRIOS )?(?:EM|NA) SAUDE|DESPESA LIQUIDA DA SAUDE)\b",
     FUNDO: r"\b(?:APLICACAO TOTAL|EXECUCAO TOTAL|UTILIZACAO (?:TOTAL )?DOS RECURSOS|TOTAL APLICADO) (?:DOS RECURSOS )?(?:DO |NO )?FUNDEB\b",
     FOLHA: r"(?=.*\bFUNDEB\b)(?=.*\bREMUNERACAO\b)(?=.*\bPROFISSIONAIS\b)",
@@ -59,12 +61,18 @@ def extrair(texto, nome, ano, mes):
     linhas=[normal(s) for s in texto.splitlines()]
     cab=" ".join(linhas[:40])
     periodo=normal(tcesp.MESES[mes-1])
-    if not re.search(r"\b"+re.escape(normal(nome))+r"\b",cab):
+    cidades = {normal(n) for n in MUNICIPIOS}
+    alvo = normal(nome)
+    if any(n.startswith(alvo+" ") and n in cab for n in cidades):
+        return {}
+    if not re.search(r"\b"+re.escape(alvo)+r"\b",cab):
         return {}
     if not re.search(rf"\b(?:{periodo}|{mes:02d})(?: DE |[ /.-]+){ano}\b|\b{ano}/{mes:02d}\b",cab):
         return {}
     encontrados={}
     for s in linhas:
+        if "FUNDEB" in s and ("MDE" in s or "DESENVOLVIMENTO DO ENSINO" in s):
+            continue
         # Nos quadros com piso e realização, só leia a coluna expressamente rotulada.
         if not re.search(r"\b(?:PROJETADO|PROJECAO|PREVISTO|META|FALTANTE)\b",s):
             marcados=re.findall(r"\b(?:APLICAD[OA]|APURAD[OA]|REALIZAD[OA]|EXECUTAD[OA])\s*[:=]?\s*(\d{1,3},\d{1,4})\s*%",s)
@@ -121,7 +129,7 @@ def consultar(nome,slug,ano,mes):
         except (requests.RequestException,ValueError):
             return []
         resultados=[]
-        for link in list(dict.fromkeys(indice.links))[:3]:
+        for link in dict.fromkeys(indice.links):
             try:
                 resultados.append((link,documento(link,nome,ano,mes)))
             except Exception:
@@ -141,13 +149,13 @@ def consultar(nome,slug,ano,mes):
 def complemento(p, nome):
     import conferencia as c
     from math import isfinite
-    if p["fim"] % 2 or nome not in (SAUDE,FOLHA,FUNDO):
+    if p["fim"] % 2 or nome not in (ENSINO,SAUDE,FOLHA,FUNDO):
         return
     anexo = 12 if nome == SAUDE else 8
     v = p.get("anexos",{}).get(anexo)
     if not v:
         return
-    blocos,_ = c.aplicacao("saude" if anexo==12 else "fundeb", v, p["fim"]//2)
+    blocos,_ = c.aplicacao({SAUDE:"saude",ENSINO:"educ"}.get(nome,"fundeb"), v, p["fim"]//2)
     if not blocos:
         return
     valores=dict(blocos[0][1].values.tolist())
@@ -216,7 +224,7 @@ def aplicar(p,paginas):
                 r[5]="Atende no período" if v>=piso else "Abaixo do mínimo"
                 usados.append(r[0]+" "+pct)
             if usados:
-                nota+=" TCE-SP • "+", ".join(usados)+"."
+                nota+=" TCE-SP - "+", ".join(usados)+"."
             if referencias:
                 nota+=" Sem confirmação do TCE-SP, mantida a apuração por "+" e ".join(dict.fromkeys(referencias))+"."
             if pendentes:
