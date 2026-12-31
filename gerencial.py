@@ -193,6 +193,24 @@ def quadros(
         despesas,
         nota + " Total do Anexo 1 ou dos saldos informados.",
     )
+    # Conferência independente. O resumo do Anexo 14 pode incluir outras
+    # linhas de despesa por função, com identificadores diferentes.
+    def confrontar(quadro, campos):
+        diferentes=[]
+        for nome,codigo,valor in campos:
+            declarado=f.cel(s,codigo+"DemonstrativoSimplificadoBalancoOrcamentario","Até o Bimestre")
+            if valor is not None and declarado is not None and fmt(valor)!=fmt(declarado):
+                diferentes.append(f"{nome} R$ {fmt(declarado)}")
+        if diferentes:
+            return (*quadro[:3], quadro[3]+" Valores divergentes no Anexo 14 do RREO: "+", ".join(diferentes)+".")
+        return quadro
+    q1=confrontar(q1,[("previsão atualizada","PrevisaoAtualizada",previsao),
+                      ("arrecadação","ReceitasRealizadas",rec)])
+    q2=confrontar(q2,[("dotação inicial","DotacaoInicial",fix),
+                      ("dotação atualizada","DotacaoAtualizada",dot),
+                      ("empenhos","DespesasEmpenhadas",emp),
+                      ("liquidações","DespesasLiquidadas",liq),
+                      ("pagamentos","DespesasPagas",pago)])
     rp = []
     for tipo in ["Processados", "NaoProcessados"]:
         cod = "RestosAPagar" + tipo + "PoderExecutivoDemonstrativoSimplificado"
@@ -320,29 +338,39 @@ def quadros(
     for i, (nome, (base, uso, local, piso)) in enumerate(
         ap.calcular(saldos or {}, ano).items()
     ):
-        oficial_pct = f.cel(s, codigos[i], "% Aplicado.*") if i < 3 else None
-        # Aceitar variações do nome da conta, sem confundir o mínimo com o aplicado.
-        if i in (1,2) and oficial_pct is None and not s.empty:
+        oficial_pct = publicado = None
+        conflito = False
+        if i < 3 and not s.empty:
             from tce_aplicacoes import normal
-            termos = s.conta.map(normal)
-            if i == 2:
-                alvo = termos.str.contains(r"ACOES E SERVICOS PUBLICOS DE SAUDE|\bASPS\b")
-            else:
-                alvo = termos.str.contains("FUNDEB") & termos.str.contains("REMUNERACAO")
-            linhas = s.loc[alvo]
-            colunas = linhas.coluna.map(normal)
+            linhas = s[s.cod_conta.eq(codigos[i])]
+            if linhas.empty:
+                termos = s.conta.fillna("").map(normal)
+                alvos = (
+                    termos.str.contains("MANUTENCAO E DESENVOLVIMENTO DO ENSINO") & ~termos.str.contains("FUNDEB"),
+                    termos.str.contains("FUNDEB") & termos.str.contains("REMUNERACAO") & ~termos.str.contains("VAAT|VAAR"),
+                    termos.str.contains(r"ACOES E SERVICOS PUBLICOS DE SAUDE|\bASPS\b"),
+                )
+                linhas = s.loc[alvos[i]]
+            colunas = linhas.coluna.fillna("").map(normal)
             def unico(padrao):
+                nonlocal conflito
                 serie = linhas.loc[colunas.str.fullmatch(padrao),"valor"].dropna().unique()
+                if len(serie)>1:
+                    conflito=True
                 return float(serie[0]) if len(serie)==1 else None
-            oficial_pct = unico(r"(?:% APLICAD[OA]|PERCENTUAL APLICAD[OA])(?: NO EXERCICIO)?(?: \([A-Z]\))?")
-            if local is None and uso is None:
-                uso = unico(r"VALOR APURADO.*")
+            periodo = r"(?: ATE O BIMESTRE| NO EXERCICIO)?(?: \([A-Z]\))?"
+            oficial_pct = unico(r"(?:% APLICAD[OA]|PERCENTUAL APLICAD[OA])"+periodo)
+            publicado = unico(r"VALOR APURADO"+periodo)
+            if linhas[["cod_conta","conta"]].drop_duplicates().shape[0]>1:
+                conflito=True
+                publicado=oficial_pct=None
         indice = local if local is not None else oficial_pct
+        if publicado is not None and uso is not None and fmt(uso)!=fmt(publicado):
+            conflito=True
         if local is None and oficial_pct is not None:
-            base = None
-            publicado = f.cel(s, codigos[i], "Valor Apurado.*")
-            if publicado is not None:
-                uso = publicado
+            base,uso=None,publicado
+        elif uso is None and publicado is not None and local is None:
+            uso=publicado
         status = (
             "Sem apuração"
             if indice is None
@@ -355,6 +383,9 @@ def quadros(
         ):
             divergencias.append(nome.split(" •")[0] + " no Siconfi " + pct(oficial_pct))
             status = "Divergência • conferir"
+        if conflito:
+            status="Divergência a conferir"
+            divergencias.append(nome.split(" •")[0] + " no Anexo 14")
         limites.append(
             [nome, fmt(base), fmt(uso), "Mín. " + pct(piso), pct(indice), status]
         )
