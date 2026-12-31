@@ -226,7 +226,9 @@ def por_grupo(p, k, etapas):
         tab = tcesp.movimentos(p, "receitas" if receita else "despesas").copy()
         fonte = fr.codigos(tab, fr.CAMPOS[campo])
         if p.get("filtro_fonte"):
-            tab = tab.loc[fonte.eq(p["filtro_fonte"][1])].copy()
+            filtro, valor = p["filtro_fonte"]
+            selecionada = fr.codigos(tab, fr.CAMPOS[filtro])
+            tab = tab.loc[selecionada.eq(valor)].copy()
             fonte = fr.codigos(tab, fr.CAMPOS[campo])
         # O elemento isolado (ex. 30) não identifica a categoria econômica.
         codigo = pd.Series("", index=tab.index, dtype=str)
