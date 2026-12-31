@@ -51,14 +51,11 @@ def oficial(df):
     return resultado
 
 def historico(p,ano,mes):
-    import base_fiscal as db
     import fiscal
     if mes%2:
         return {}
     try:
-        df=db.ler(str(p["ibge"]),ano,mes//2,"rreo")
-        if df is None or df.empty:
-            df=fiscal.consultar_oficial(p["ibge"],ano,mes//2)
+        df=fiscal.consultar_oficial(p["ibge"],ano,mes//2)
         if df is None or df.empty or not (df.cod_ibge.astype(str).eq(str(p["ibge"])) & df.exercicio.eq(ano) & df.periodo.eq(mes//2)).all():
             return {}
         return oficial(df)
@@ -153,11 +150,11 @@ def quadro(p,quadros):
         else:
             st.caption("Mesmo órgão e fonte. O quadro usa empenhos líquidos. Para a Câmara, informe duodécimos recebidos e a receber. Nos institutos, separe fluxos previdenciários por fonte. A estimativa não mede o equilíbrio atuarial.")
         st.caption("Preencha somente lacunas ou ajustes conferidos. Em valores futuros, informe apenas os meses restantes, incluindo folha, 13º e férias quando cabíveis. A previsão informada substitui a estimativa histórica.")
-        @st.cache_data(ttl=1800,show_spinner=False)
-        def serie(ibge,y,mm):
+        @st.cache_data(ttl=180, max_entries=256, show_spinner=False)
+        def serie_anterior(ibge,y,mm):
             return historico({"ibge":ibge},y,mm)
         if fiscal and not m%2:
-            corrente=serie(p["ibge"],ano,m)
+            corrente=historico(p,ano,m)
             for k,(base,uso) in list(atuais.items()):
                 if uso is None and k in corrente:
                     atuais[k]=(base,corrente[k])
@@ -166,7 +163,7 @@ def quadro(p,quadros):
         hist=[]
         for y in range(ano-1,max(ano-4,2021),-1):
             if fiscal and not m%2:
-                a,z=serie(p["ibge"],y,m),serie(p["ibge"],y,12)
+                a,z=serie_anterior(p["ibge"],y,m),serie_anterior(p["ibge"],y,12)
             else:
                 a,z=({}, {}) if fiscal else serie_orgao(p,y,m)
             for k in atuais:
