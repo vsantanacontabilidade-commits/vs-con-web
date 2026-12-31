@@ -252,7 +252,21 @@ def ler_base(data, tipo, p, *, substituir=False):
             keep_default_na=False,
             usecols=lambda c: normal(c) in converter,
         ):
+            # Código e descrição costumam vir em colunas separadas.
+            campos = [c for c in df if converter[normal(c)] not in fr.ALIAS]
+            fr.normalizar(df)
+            fontes = {}
+            for k in fr.ALIAS:
+                if k in df:
+                    cod = fr.codigos(df, k)
+                    descricao = df[k].fillna("").astype(str).str.strip()
+                    # Preservar a descrição original sem reintroduzir códigos conflitantes.
+                    original = descricao.map(lambda v: fr.codigo(v, k))
+                    fontes[k] = descricao.where(original.eq(cod), cod)
+            df = df[campos].copy()
             df.columns = [converter[normal(c)] for c in df]
+            for k, serie in fontes.items():
+                df[k] = serie
             if not req.issubset(df.columns) or df.columns.has_duplicates:
                 raise ValueError(
                     "Cabeçalho incompatível. Confira município, ano, mês e campos de valor."
