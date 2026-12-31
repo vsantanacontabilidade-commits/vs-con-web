@@ -266,5 +266,44 @@ Adolfo;2026;1;Instituto;Empenho;30,00;02;Estado;1.501"""
             self.assertEqual(g.complementar_saldos(dict(p,**campo),{}),{})
 
 
+
+class Evidencias(unittest.TestCase):
+    def test_comunicado(self):
+        import parecer_vs as a
+        t=("COMUNICADO SDG Nº 075/2025 SISTEMA AUDESP – 5º BIMESTRE 2025 "
+           "ALERTA AOS PREFEITOS 1 6083/989/24 Adolfo NOME DO PREFEITO I,V"
+           "2 6399/989/24 Araçoiaba da Serra OUTRO PREFEITO V")
+        self.assertEqual(a.linhas_oficiais(t,2025,10)["3500204","Prefeitura"],("6083/989/24",["I","V"]))
+        self.assertFalse(a.linhas_oficiais(t,2026,10))
+        self.assertFalse(a.linhas_oficiais(t,2025,8))
+
+    def test_indice_por_orgao(self):
+        import parecer_vs as a
+        p=dict(ano=2025,ibge="3500204",inicio=10,fim=10,mun_nome="Adolfo")
+        self.assertEqual(len(a.localizar(p,{})),2)
+        self.assertFalse(a.localizar(dict(p,orgao="Câmara Municipal de Adolfo"),{}))
+        self.assertFalse(a.localizar(dict(p,ano=2024),{}))
+        self.assertFalse(a.localizar(dict(p,mun_nome="Aparecida"),{}))
+        self.assertFalse(a.localizar(p,{10:{("999","Prefeitura"):("1",["V"])}}))
+        self.assertEqual(a.indice_sdg()[2026,4]["3510302","Prefeitura"][1],["II"])
+
+    def test_ensino(self):
+        import tce_aplicacoes as a
+        p=dict(fim=10,anexos={8:{"G29":200,"I144":60}})
+        self.assertEqual(a.complemento(p,a.ENSINO),(200,60))
+        t="Prefeitura Municipal de Adolfo Outubro de 2026\nMDE aplicado 28,17%"
+        self.assertEqual(a.extrair(t,"Adolfo",2026,10)[a.ENSINO],{D("28.17")})
+        self.assertFalse(a.extrair(t,"Adolfo",2025,10))
+        self.assertFalse(a.extrair(t.replace("aplicado","mínimo"),"Adolfo",2026,10))
+
+    def test_anexos_divergentes(self):
+        df=pd.DataFrame([["RREO-Anexo 01","TotalDespesas","DOTAÇÃO INICIAL (d)",120,"Dotação"],
+                         ["RREO-Anexo 14","DotacaoInicialDemonstrativoSimplificadoBalancoOrcamentario",
+                          "Até o Bimestre",125,"Dotação"]],columns=["anexo","cod_conta","coluna","valor","conta"])
+        q=g.quadros(df,pd.DataFrame(),5,None,ano=2026)[0][1]
+        self.assertEqual(q[2][-1][1],"120,00")
+        self.assertIn("125,00",q[3])
+
+
 if __name__=="__main__":
     unittest.main()
