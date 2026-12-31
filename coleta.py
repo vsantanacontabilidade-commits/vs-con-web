@@ -171,6 +171,11 @@ def iniciar(slug, p, antigo):
     reserva = {}
     if antigo and any(antigo.get(k) != p.get(k) for k in ("ibge", "ano", "fim")):
         antigo = {}
+    atualizar = bool(antigo.get("consultado"))
+    if atualizar:
+        for tipo in tcesp.TIPOS:
+            historico.bases.arquivo_municipal.clear(slug, p["mun_nome"], p["ano"], tipo)
+        historico.receitas_anuais.clear(p["ano"], p["mun_nome"])
     armazenados = {"tcesp": {}, "anterior": {}}
     if db.CIDADES.get(p["ibge"]) == (p["mun_nome"], slug):
         try:
@@ -205,6 +210,16 @@ def iniciar(slug, p, antigo):
                 or b["status"].get(k, "").startswith("Importado")
             }
             b["status"] = {k: v for k, v in b["status"].items() if k in b["partes"]}
+        if atualizar and nome == "tcesp" and not completos:
+            # Na série parcial, revalidar o mês mais recente de cada tipo.
+            # Manter a cópia de segurança se o portal falhar.
+            for tipo in tcesp.TIPOS:
+                candidatas = [k for k in b["partes"] if k[1] == tipo and
+                              not b["status"].get(k, "").startswith("Importado")]
+                if candidatas:
+                    chave = max(candidatas)
+                    reserva.setdefault(nome, {})[chave] = b["partes"].pop(chave)
+                    b["status"].pop(chave, None)
         for chave, df in armazenados[nome].items():
             if chave in b["partes"]:
                 continue
