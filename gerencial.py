@@ -844,7 +844,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
     return out.getvalue()
 
 
-def consultar(ibge, ano, b, atualizar=False, legislativo=False):
+def consultar(ibge, ano, b, atualizar=False, legislativo=False, rreo=None):
     def buscar(*args):
         try:
             if atualizar:
@@ -854,7 +854,12 @@ def consultar(ibge, ano, b, atualizar=False, legislativo=False):
         except (requests.RequestException, ValueError, KeyError, TypeError):
             return pd.DataFrame()
 
-    d = pd.DataFrame() if legislativo else buscar(ibge, ano, b, "", "B")
+    if legislativo:
+        d = pd.DataFrame()
+    elif not atualizar and rreo_util(rreo, ibge, ano, b):
+        d = rreo
+    else:
+        d = buscar(ibge, ano, b, "", "B")
     g = pd.DataFrame()
     ref = None
     for mes in sorted(
@@ -1543,6 +1548,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col, mes, mensal=None):
     ):
         import tce_aplicacoes
         tce_aplicacoes.consultar.clear(nome,slug,ano,2*b)
+        extrato_entregas.clear(str(ibge), ano)
         ss.pop(f"vs_fontes_{ibge}_{ano-1}_{2*b}", None)
         ss.pop(f"orc_msc_{ibge}_{ano}_{2*b}", None)
         ss.pop(f"msc_{ibge}_{ano}_{2*b}", None)
@@ -1620,9 +1626,7 @@ def tela(nome, ibge, ano, slug, periodo_col, buscar_col, mes, mensal=None):
                     return
                 return mensal(pack)
             b=pack["fim"]//2
-            retorno=consultar(ibge,ano,b)
-            if anterior and anterior[1] is not None:
-                retorno=(anterior[1],*retorno[1:])
+            retorno=consultar(ibge,ano,b,rreo=anterior[1] if anterior else None)
             pack["df_rreo"]=retorno[0]
             if ss.pack.get("rcl_tce") is not None:
                 tab=ss.pack["rcl_tce"]
