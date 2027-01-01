@@ -115,7 +115,13 @@ consultar.clear = _invalidar
 
 
 def _obter(ibge, ano, per, poder="", freq="B"):
+    if poder and freq == "S":
+        dados = _demonstrativo_oficial(ibge, ano, per, poder, freq, "RGF Simplificado")
+        if not dados.empty:
+            return dados
     dados = _demonstrativo_oficial(ibge, ano, per, poder, freq)
+    if dados.empty and poder and freq == "Q":
+        return _demonstrativo_oficial(ibge, ano, per, poder, freq, "RGF Simplificado")
     if dados.empty and not poder and freq=="B":
         return _demonstrativo_oficial(ibge, ano, per, poder, freq, "RREO Simplificado")
     return dados
