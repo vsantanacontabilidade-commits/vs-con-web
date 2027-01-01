@@ -388,4 +388,4 @@ def relatorio(p, k):
                 p["fim"], dot, emp, anual, rec, prev, taxa, hist, p["ano"])
             blocos.append(("Projeções por método • " + nome, pd.DataFrame(rows, columns=cols)))
         nota += " A receita usa os meses equivalentes do ano anterior corrigidos pela inflação. A despesa considera o saldo integral da dotação ou a média mensal dos empenhos multiplicada pelos meses restantes."
-    return "Simulação gerencial • " + p.get("orgao", "Município"), nota, blocos
+    return "Simulação gerencial - " + (p.get("orgao") or "Município"), nota, blocos
