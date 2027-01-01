@@ -219,6 +219,106 @@ def conjuntos(p, aberto=False):
         st.link_button("Dívida ativa • arquivos históricos do TCE-SP", abertos.CATALOGO)
 
 
+def pdf_auditado_anual(nome, ibge, ano, grupo):
+    import hashlib
+    import json
+    import logging
+
+    if ano > 2026 or ano >= datetime.now().year:
+        st.info("Selecione um exercício encerrado até 2026 para gerar o PDF auditado.")
+        return
+
+    st.caption(f"{nome} · Janeiro a dezembro de {ano} · Todas as fontes de recurso")
+    orgao = ""
+    frequencias = {}
+    arquivo_emendas = None
+    if grupo == "Consolidado":
+        for poder, coluna in zip(("Executivo", "Legislativo"), st.columns(2)):
+            freq = coluna.selectbox(
+                f"RGF do {poder}", ["Não informado", "Quadrimestral", "Semestral"],
+                key=f"aud_{ibge}_{ano}_{poder}",
+            )
+            if freq != "Não informado":
+                frequencias[poder[0]] = freq[0]
+        arquivo_emendas = st.file_uploader(
+            "Emendas · Modelo XLSX do VS Con (opcional)", type=["xlsx"],
+            key=f"aud_emendas_{ibge}_{ano}",
+        )
+        st.caption("Sem a periodicidade do RGF ou a planilha de emendas, os respectivos demonstrativos ficam pendentes.")
+    else:
+        orgao = st.text_input(
+            "Nome oficial exato do órgão no TCE-SP", max_chars=240,
+            key=f"aud_orgao_{ibge}_{ano}_{grupo}",
+        ).strip()
+        if not orgao:
+            return
+        if grupo != "Isolado por nome" and tcesp.categoria(orgao) != grupo:
+            st.warning("Confira a categoria ou selecione “Isolado por nome” para usar o nome oficial.")
+            return
+
+    if not st.button("Gerar PDF auditado", type="primary"):
+        return
+
+    log = logging.getLogger(__name__)
+    contexto = (ibge, ano, orgao or "Consolidado")
+    try:
+        from auditoria_competencias import Escopo
+        import relatorios_auditados as auditoria
+
+        escopo = Escopo(ibge, ano, orgao)
+        planilha = None
+        if arquivo_emendas is not None:
+            try:
+                planilha = arquivo_emendas.getvalue()
+            except Exception as exc:
+                log.warning("Leitura de emendas escopo=%r erro=%s", contexto, type(exc).__name__)
+        with st.spinner("Consultando competências e gerando o PDF auditado…"):
+            pdf, manifesto = auditoria.gerar(
+                escopo, periodicidades=frequencias,
+                planilha=planilha,
+            )
+        if (manifesto["ibge"], manifesto["ano"], manifesto["orgao"]) != (ibge, ano, orgao):
+            raise ValueError("Escopo divergente")
+        if hashlib.sha256(pdf).hexdigest() != manifesto["sha256"]:
+            raise ValueError("PDF divergente do manifesto")
+
+        lacunas = [a for a in manifesto["auditorias"] if a["ausentes"]]
+        itens = manifesto["relatorios"]
+        titulo_emendas = f.REL["emendas"].replace("•", "-").replace("·", "-")
+        emendas_pendentes = arquivo_emendas is not None and any(
+            i["relatorio"] == titulo_emendas and i["situacao"] != "Gerado"
+            for i in itens
+        )
+        if lacunas or emendas_pendentes:
+            aviso = "DADO PARCIAL / PENDÊNCIA DE FONTE EXTERNA"
+            log.warning("%s escopo=%r competências=%s", aviso, contexto,
+                        [a["ausentes"] for a in lacunas])
+            st.warning(aviso + " · Potencial Cliente — pendência a verificar.")
+            capa = auditoria.pagina(f"VS Con - {nome} - {contexto[2]} - {ano}", [
+                aviso, "POTENCIAL CLIENTE - Pendência a verificar",
+                "A pendência não comprova falta de envio. Consulte as competências e os documentos no resumo da auditoria.",
+            ])
+            pdf = auditoria.unir([capa, pdf])
+            manifesto["sha256"] = hashlib.sha256(pdf).hexdigest()
+
+        gerados = sum(i["situacao"] == "Gerado" for i in itens)
+        if not gerados:
+            st.warning("Somente a auditoria está disponível. Nenhum demonstrativo financeiro foi gerado.")
+        elif manifesto["parcial"]:
+            st.warning(f"Emissão parcial. {gerados} de {len(itens)} demonstrativos gerados.")
+        else:
+            st.success(f"Emissão concluída. {gerados} demonstrativos gerados.")
+        base = f"VS_Auditado_{ibge}_{ano}_{manifesto['sha256'][:10]}"
+        st.download_button("Baixar PDF auditado", pdf, base + ".pdf", "application/pdf", on_click="ignore")
+        st.download_button(
+            "Baixar manifesto da auditoria", json.dumps(manifesto, ensure_ascii=False, indent=2).encode(),
+            base + ".json", "application/json", on_click="ignore",
+        )
+    except Exception as exc:
+        log.error("Emissão auditada escopo=%r erro=%s", contexto, type(exc).__name__, exc_info=True)
+        st.error("Falha técnica na emissão auditada. Tente novamente ou consulte o registro de erros.")
+
+
 def acao_pdf():
     return "Visualizar" if st.toggle("Visualizar PDF") else "Consulta"
 
@@ -1614,10 +1714,13 @@ def main():
     ss.grupo_ativo = grupo
     modo = formato_col.radio(
         "Formato do relatório",
-        ["Gerencial", "Relatórios detalhados"],
+        ["Gerencial", "Relatórios detalhados"] + ([] if arquivos else ["PDF auditado anual"]),
         horizontal=True,
         key="visao_oficial",
     )
+    if modo == "PDF auditado anual":
+        pdf_auditado_anual(nome, ibge, ano, grupo)
+        return
     curto = modo == "Gerencial"
     criterio = None
     corte_mensal = None
