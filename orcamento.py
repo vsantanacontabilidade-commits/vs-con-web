@@ -170,7 +170,7 @@ def relatorio(p, k):
         if k == "emendas"
         else "Lei 4.320/64 • Anexo " + ("10" if k == "rec" else "11")
     )
-    titulo += " • " + p.get("orgao", "Consolidado da planilha")
+    titulo += " - " + (p.get("orgao") or "Consolidado da planilha")
     nota = "Dados importados para conferência. "
     if df is None:
         return titulo, nota, []
