@@ -34,7 +34,7 @@ def centavos(v):
     return int(valor)
 
 
-def decodificar(data, tipo, ano, mes):
+def decodificar(data, tipo, ano, mes, *, slug=None):
     campo = TIPOS[tipo]
     if data.lstrip().startswith(b"<"):
         raiz = ET.fromstring(data, forbid_dtd=True)
@@ -60,6 +60,16 @@ def decodificar(data, tipo, ano, mes):
     if not all(isinstance(x, dict) for x in linhas):
         raise ValueError
     df = pd.DataFrame(linhas)
+    if slug:
+        from municipios import MUNICIPIOS
+        def chave(nome):
+            s = unicodedata.normalize("NFKD",str(nome).lower()).encode("ascii","ignore").decode()
+            return re.sub("[^a-z0-9]","",s)
+        cidades = {chave(slug)}
+        cidades.update(chave(nome) for nome,info in MUNICIPIOS.items() if info["slug"]==slug)
+        for coluna in ("municipio","nm_municipio","ds_municipio"):
+            if coluna in df and not df[coluna].map(chave).isin(cidades).all():
+                raise ValueError("Município do movimento diferente da consulta")
     if any(
         col in df and not df[col].astype(str).eq(str(ano)).all()
         for col in ("ano", "exercicio")
@@ -144,7 +154,7 @@ def mensal(slug, ano, mes, tipo, *, primeiro_xml=False):
             if r.status_code != 200:
                 erros.append(f"HTTP {r.status_code}")
                 continue
-            df = decodificar(r.content, tipo, ano, mes)
+            df = decodificar(r.content, tipo, ano, mes, slug=slug)
             if df.empty:
                 erros.append("Sem lançamentos publicados")
                 continue
@@ -426,11 +436,13 @@ def relatorio(p, k):
         ):
             nota += f" O mês final representa {numero(mensal.centavos.sum() * 100 / df.centavos.sum())}% do acumulado."
     else:
-        pagos = df[
-            df.evento.str.strip().str.lower().isin(["pago", "valor pago", "pagamento"])
-        ]
-        if not pagos.empty:
-            nota += f" Pagamentos registrados no período somam R$ {numero(pagos.centavos.sum() / 100)}."
+        from gerencial import classificar
+        classificados = classificar(df)
+        pagos = classificados[classificados.etapa.eq("Paga")]
+        if classificados.etapa.isna().any():
+            nota += " Há eventos sem classificação. Confira os lançamentos antes de concluir."
+        elif not pagos.empty:
+            nota += f" Pagamentos líquidos de estornos no período somam R$ {numero(pagos.valor.sum() / 100)}."
     if "df_rreo" in p:
         extras = []
         if compativel(p):
