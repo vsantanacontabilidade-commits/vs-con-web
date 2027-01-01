@@ -136,7 +136,10 @@ def _demonstrativo_oficial(ibge, ano, per, poder, freq, modelo=None):
         for tentativa in range(2):
             lock, clock = limite()
             with lock:
-                time.sleep(max(0, clock[0] + 1.05 - time.monotonic()))
+                espera = clock[0] + 1.05 - time.monotonic()
+                if espera > 12:
+                    raise requests.HTTPError("Siconfi solicitou uma pausa nas consultas.")
+                time.sleep(max(0, espera))
                 clock[0] = time.monotonic()
             try:
                 r = requests.get(API + tipo, params=params, timeout=(6, 32))
@@ -144,6 +147,16 @@ def _demonstrativo_oficial(ibge, ano, per, poder, freq, modelo=None):
                 if tentativa:
                     raise
                 continue
+            if r.status_code == 429:
+                # Respeitar a pausa indicada para todas as sessões. Em esperas
+                # longas, permitir que a consulta recupere a reserva disponível.
+                from tcesp import prazo
+                pausa = prazo(r.headers.get("Retry-After") or "4")
+                with lock:
+                    clock[0] = max(clock[0], time.monotonic() + pausa)
+                if not tentativa and pausa <= 10:
+                    continue
+                break
             if r.status_code not in (502,503,504) or tentativa or r.headers.get("Retry-After"):
                 break
         r.raise_for_status()
@@ -151,6 +164,8 @@ def _demonstrativo_oficial(ibge, ano, per, poder, freq, modelo=None):
         if data.get("offset",params.get("offset",0)) != params.get("offset",0):
             raise ValueError("Página do Siconfi fora de sequência")
         part = data["items"]
+        if not isinstance(part,list) or data.get("count",len(part)) != len(part):
+            raise ValueError("Quantidade de registros incompatível no Siconfi")
         if not part and data.get("hasMore"):
             raise ValueError()
         for x in part:
