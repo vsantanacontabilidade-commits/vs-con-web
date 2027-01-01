@@ -1883,6 +1883,11 @@ def classificar(df):
         "reforco": "Empenhada",
         "anulacao": "Empenhada",
         "anulacao de empenho": "Empenhada",
+        "anulacao de liquidacao": "Liquidada",
+        "estorno de liquidacao": "Liquidada",
+        "anulacao de pagamento": "Paga",
+        "estorno de pagamento": "Paga",
+        "estorno de empenho": "Empenhada",
         "liquidado": "Liquidada",
         "valor liquidado": "Liquidada",
         "liquidacao": "Liquidada",
@@ -1890,10 +1895,11 @@ def classificar(df):
         "pagamento": "Paga",
         "valor pago": "Paga",
     }
+    eventos = eventos.str.replace(r"\s+", " ", regex=True)
     etapas = eventos.map(mapa)
     return df.assign(
         etapa=etapas,
-        valor=df.centavos.mask(eventos.str.startswith("anulacao"), -df.centavos.abs()),
+        valor=df.centavos.mask(eventos.str.startswith(("anulacao","estorno")), -df.centavos.abs()),
     )
 
 
