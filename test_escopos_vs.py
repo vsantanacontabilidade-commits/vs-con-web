@@ -70,3 +70,23 @@ class Escopos(unittest.TestCase):
             ok.json.return_value["count"]=1
             with self.assertRaises(ValueError):
                 fiscal._demonstrativo_oficial("1",2026,1,"","B")
+
+    def test_modelos_rgf(self):
+        from unittest.mock import patch
+        import fiscal
+        completo = pd.DataFrame({"anexo":["RGF-Anexo 01"]})
+        for poder in ("E","L"):
+            for freq,modelos in (("Q",[None,"RGF Simplificado"]),("S",["RGF Simplificado",None])):
+                with patch.object(fiscal,"_demonstrativo_oficial",side_effect=[pd.DataFrame(),completo]) as obter:
+                    self.assertIs(fiscal._obter("3500105",2025,2,poder,freq),completo)
+                    self.assertEqual([c.args[5] if len(c.args)>5 else None for c in obter.call_args_list],modelos)
+                    for c in obter.call_args_list:
+                        self.assertEqual(c.args[:5],("3500105",2025,2,poder,freq))
+
+    def test_modelo_semestral_sem_duplicidade(self):
+        from unittest.mock import patch
+        import fiscal
+        base=pd.DataFrame({"anexo":["RGF-Anexo 01"]})
+        with patch.object(fiscal,"_demonstrativo_oficial",return_value=base) as obter:
+            self.assertIs(fiscal._obter("3500105",2025,2,"E","S"),base)
+            obter.assert_called_once_with("3500105",2025,2,"E","S","RGF Simplificado")
