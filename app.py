@@ -2015,6 +2015,9 @@ def main():
         if not orgaos and grupo == "Câmara" and p.get("consultado") and not arquivos and (curto or projecao):
             orgao = "Câmara Municipal de " + nome
             resultado.caption("Legislativo pelo código IBGE e Poder. Sem nome retornado pelo TCE-SP.")
+        if not orgaos and grupo == "Prefeitura" and curto and p.get("consultado") and not arquivos:
+            orgao = "Prefeitura Municipal de " + nome
+            resultado.caption("Prefeitura pelo código IBGE e PO 10131 da MSC. Sem nome retornado pelo TCE-SP.")
         if not orgaos and projecao and not orgao:
             orgao = resultado.text_input(
                 "Nome do órgão para a simulação", key="sim_orgao_" + ctx + grupo

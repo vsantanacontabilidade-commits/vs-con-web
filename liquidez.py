@@ -224,6 +224,32 @@ def montar(p,paginas,entradas):
                     continue
                 if d.get(k) is None:
                     d[k]=v
+        if (escopo=="Prefeitura" and not fonte and not p.get("filtro_fonte")
+                and d.get("rep") is None and p["fim"]<12 and foto and foto[1]==p["fim"]
+                and foto[0] is not None):
+            # Não descontar a despesa da Câmara novamente no orçamento da Prefeitura.
+            controle=linhas("Câmara • duodécimos e folha")
+            loa=next((valor(str(r[2]).replace("R$", "").strip()) for r in controle
+                      if len(r)>=3 and r[0].startswith("LOA × teto")),None)
+            repasses=linhas("Duodécimos • Câmara Municipal")
+            recebido=next((valor(r[4]) for r in repasses if len(r)>=5 and r[0]=="Acumulado"),None)
+            if (loa is not None and recebido is not None and loa>=recebido>=0
+                    and not any(r[-1]=="Divergência" for r in repasses)):
+                d["rep"]=loa-recebido
+                notas.append("Repasse projetado pela LOA informada menos o acumulado da Câmara.")
+            elif loa is None and recebido is not None and recebido>0:
+                try:
+                    anual=msc.referencia_camara(foto[0])
+                    meses={f"{m:02d}/{p['ano']}" for m in range(1,p["fim"]+1)}
+                    pagos=[valor(r[4]) for r in repasses if len(r)==6 and r[0] in meses
+                           and r[-1] in ("MSC","Documento","Conferido","Validada no cliente")]
+                    if (anual and len(pagos)==len(meses) and None not in pagos
+                            and sum(pagos)==recebido and anual*p["fim"]==recebido*12):
+                        d["rep"]=anual-recebido
+                        notas.append("Repasse estimado pela média mensal, conciliada com a dotação legislativa.")
+                except Exception:
+                    msc.LOG.exception("Projeção de repasse IBGE=%s ano=%s mês=%s",p["ibge"],p["ano"],p["fim"])
+                    notas.append(msc.ALERTA)
         resultado=calcular(p["fim"],d,escopo)
         resultado["avisos"][:0]=notas
         if foto and foto[1] and foto[1]!=p["fim"]:
@@ -241,7 +267,7 @@ def montar(p,paginas,entradas):
     quadros=resumir(*saida,entradas[0][0],p["fim"])
     if nacional:
         titulo,campos,linhas_base,_=quadros[0]
-        quadros[0]=(titulo,campos,linhas_base,"A coluna STN já integra o consolidado.")
+        quadros[0]=(titulo,campos,linhas_base,"A coluna STN já integra o total.")
         for _,campos,_,_ in quadros:
             campos[2]="STN • 1500 + 2500"
     return quadros
