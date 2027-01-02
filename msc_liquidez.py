@@ -1,0 +1,220 @@
+"""Caixa e obrigações em centavos. Cada fotografia contém as duas classes da mesma MSC."""
+from decimal import Decimal
+import logging
+import re
+import time
+
+import pandas as pd
+import requests
+import streamlit as st
+
+import base_fiscal as db
+import fiscal
+import tcesp
+
+LOG = logging.getLogger(__name__)
+TIPO = "msc_liquidez_v1"
+ALERTA = "DADO PARCIAL / PENDÊNCIA DE FONTE EXTERNA · Potencial Cliente — verificar."
+GRUPOS = {
+    "111": "disp", "6221301": "liquidar", "6221302": "em_liquidacao",
+    "6221303": "pagar", "6221304": "pago",
+    "6311": "rp", "6312": "rp", "6313": "rp", "6321": "rp",
+}
+
+
+def buscar(ibge, ano, mes, classe):
+    endpoint = {1: "msc_patrimonial", 6: "msc_orcamentaria"}[classe]
+    params = dict(id_ente=ibge, an_referencia=ano, me_referencia=mes,
+                  co_tipo_matriz="MSCC", classe_conta=classe, id_tv="ending_balance")
+    vistos = set()
+    for _ in range(80):
+        resposta = requests.get(fiscal.API + endpoint, params=params, timeout=(6, 25))
+        resposta.raise_for_status()
+        pagina = resposta.json(parse_float=Decimal)
+        itens = pagina["items"]
+        if (not isinstance(itens, list) or pagina["offset"] != len(vistos)
+                or pagina["count"] != len(itens)):
+            raise ValueError("Paginação da MSC inválida")
+        for r in itens:
+            chave = r["entrada_msc"]
+            if chave is None or chave in vistos:
+                raise ValueError("Linha da MSC repetida ou sem identificação")
+            vistos.add(chave)
+            if (str(r["cod_ibge"]), r["exercicio"], r["mes_referencia"], r["classe_conta"],
+                r["tipo_matriz"], r["tipo_valor"]) != (ibge, ano, mes, classe, "MSCC", "ending_balance"):
+                raise ValueError("Referência divergente na MSC")
+            conta = str(r["conta_contabil"]).replace(".", "")
+            if not re.fullmatch(str(classe) + r"[0-9]{8}", conta):
+                raise ValueError("Conta PCASP inválida")
+            grupo = next((g for prefixo, g in GRUPOS.items() if conta.startswith(prefixo)), None)
+            if not grupo:
+                continue
+            poder = str(r["poder_orgao"] or "")
+            fonte = str(r["fonte_recursos"] or "").replace(".", "")
+            valor = Decimal(str(r["valor"])) * 100
+            if (not poder.isdigit() or r["natureza_conta"] not in ("C", "D")
+                    or not valor.is_finite() or valor < 0 or valor != int(valor)):
+                raise ValueError("Saldo da MSC inválido")
+            if r["natureza_conta"] != ("D" if classe == 1 else "C"):
+                valor = -valor
+            yield poder, fonte, grupo, int(valor)
+        if pagina["hasMore"] is False:
+            return
+        if not itens or pagina["hasMore"] is not True:
+            break
+        params["offset"] = len(vistos)
+    raise ValueError("Consulta da MSC incompleta")
+
+
+def obter(ibge, ano, mes):
+    linhas = list(buscar(ibge, ano, mes, 1))
+    if not linhas:
+        return pd.DataFrame()
+    despesas = list(buscar(ibge, ano, mes, 6))
+    if not any(r[2] not in ("disp", "rp") for r in despesas):
+        return pd.DataFrame()
+    df = pd.DataFrame(linhas + despesas, columns=["poder", "fonte", "grupo", "centavos"])
+    return (df.groupby(["poder", "fonte", "grupo"], as_index=False).centavos.sum()
+            .assign(ibge=ibge, ano=ano, mes=mes))
+
+
+def validar(df, ibge, ano, mes):
+    if (df.empty or not all(df[k].eq(v).all() for k, v in
+                            (("ibge", ibge), ("ano", ano), ("mes", mes)))
+            or not pd.api.types.is_integer_dtype(df.centavos)
+            or df.isna().any().any() or df.duplicated(["poder", "fonte", "grupo"]).any()
+            or not df.grupo.isin(GRUPOS.values()).all() or "disp" not in set(df.grupo)):
+        raise ValueError("Base financeira incompatível")
+
+
+def atualizar(ibge, ano):
+    # O mesmo botão de consulta invalida só a fotografia deste ente/exercício.
+    st.session_state.pop(f"{TIPO}_{ibge}_{ano}", None)
+    st.session_state[f"{TIPO}_{ibge}_{ano}_forcar"] = True
+
+
+def carregar(p):
+    ibge, ano, fim = str(p["ibge"]), p["ano"], p["fim"]
+    chave = f"{TIPO}_{ibge}_{ano}"
+    cache = st.session_state.get(chave)
+    if cache and cache[0] == fim and time.monotonic() - cache[1] < 300:
+        return cache[2]
+    forcar = st.session_state.pop(chave + "_forcar", False)
+    resultado = (None, None, ALERTA)
+    for mes in range(fim, 0, -1):
+        try:
+            def consultar():
+                return obter(ibge, ano, mes)
+            df = db.consulta(ibge, ano, mes, TIPO, consultar, forcar=forcar)
+            if df is None or df.empty:
+                LOG.warning("MSC sem saldos IBGE=%s ano=%s mês=%s", ibge, ano, mes)
+                continue
+            validar(df, ibge, ano, mes)
+            aviso = ""
+            if df.attrs.get("reserva"):
+                LOG.warning("MSC em reserva IBGE=%s ano=%s mês=%s", ibge, ano, mes)
+                aviso = ALERTA + " Última cópia válida."
+            resultado = (df, mes, aviso)
+            break
+        except Exception:
+            LOG.exception("Falha na MSC de liquidez IBGE=%s ano=%s mês=%s", ibge, ano, mes)
+            break  # falha de transporte não demonstra ausência da competência
+    st.session_state[chave] = (fim, time.monotonic(), resultado)
+    return resultado
+
+
+def recortar(df, p, escopo, tesouro):
+    if escopo == "Câmara":
+        df = df.loc[df.poder == "20231"]
+    elif escopo != "Consolidado" or p.get("orgao"):
+        return {}
+    filtro = p.get("filtro_fonte")
+    if filtro or tesouro:
+        if not df.fonte.str.fullmatch(r"[0-9]{4}").all():
+            return {}
+        if filtro:
+            campo, codigo = filtro
+            if campo != "Fonte STN":
+                return {}
+            fontes = [str(codigo).replace(".", "")]
+        else:
+            fontes = ["1500", "2500"]
+        df = df.loc[df.fonte.isin(fontes)]
+    v = {k: Decimal(int(x))/100 for k, x in df.groupby("grupo").centavos.sum().items()}
+    saida = {k: v[k] for k in ("disp", "rp") if k in v}
+    if "pago" in v:
+        pago = v["pago"]
+        liq = pago + v.get("pagar", 0)
+        emp = liq + v.get("liquidar", 0) + v.get("em_liquidacao", 0)
+        saida.update(emp=emp, liq=liq, pago=pago)
+    return saida
+
+
+def aplicavel(p, escopo):
+    if (str(p.get("ibge")) not in db.CIDADES or p.get("inicio", 1) != 1
+            or p.get("independente") or p.get("locais") or p.get("origem") in ("Manual", "XML AUDESP")):
+        return False
+    if p.get("filtro_fonte") and p["filtro_fonte"][0] != "Fonte STN":
+        return False
+    orgao = p.get("orgao")
+    return ((escopo == "Consolidado" and not orgao) or
+            (escopo == "Câmara" and orgao and tcesp.categoria(orgao) == "Câmara"))
+
+
+def completar(p, escopo, fonte, dados, manual, foto):
+    """Não combina fontes locais com a classificação nacional nem meses diferentes."""
+    df, mes, aviso = foto
+    notas = [aviso] if aviso else []
+    if df is None:
+        return notas, False
+    saldos = recortar(df, p, escopo, fonte)
+    if not saldos:
+        return notas + [ALERTA], False
+    anterior = mes != p["fim"]
+    if anterior:
+        notas.append(f"{ALERTA} Última MSC conjunta em {mes:02d}/{p['ano']}.")
+        if any(v is not None for v in manual.values()):
+            return notas, False
+        # Todos os componentes da posição anterior vêm da mesma fotografia.
+        dados.clear()
+        notas.append("Liquidez na data da MSC. Sem projeção para o corte solicitado.")
+    elif fonte and any(v is not None for v in dados.values()):
+        # Um recorte local precisa de vínculo comprovado, nunca de um rateio STN.
+        return notas + ["01 e 91 locais preservadas sem conversão automática para STN."], False
+    if dados.get("rp") is not None and "rp" in saldos and Decimal(str(dados["rp"])) != saldos["rp"]:
+        notas.append("Saldo de RP do quadro ou informado diverge da MSC. Conferir antes de utilizar.")
+    for k, v in saldos.items():
+        if k == "rp" and any(dados.get(x) is not None for x in ("proc", "nproc")):
+            continue
+        if dados.get(k) is None:
+            dados[k] = v
+    if not anterior:
+        notas.append(f"MSC {mes:02d}/{p['ano']} · Caixa 1.1.1 e execução da classe 6.")
+    if fonte:
+        notas.append("Recorte STN 1500 + 2500, sem equivalência automática com 01 + 91.")
+    if (dados.get("disp") is None or
+            (dados.get("rp") is None and (dados.get("proc") is None or dados.get("nproc") is None))):
+        notas.append(ALERTA)
+    return notas, bool(fonte)
+
+
+def saldo_anexo7(p):
+    """Linha III do consolidado, sem somar de novo as linhas por Poder."""
+    df = p.get("df_rreo")
+    if (p.get("orgao") or p.get("filtro_fonte") or p["fim"] % 2
+            or df is None or df.empty):
+        return None
+    try:
+        total = df.loc[
+            df.cod_ibge.astype(str).eq(str(p["ibge"])) & df.exercicio.eq(p["ano"])
+            & df.periodo.eq(p["fim"] // 2) & df.periodicidade.eq("B")
+            & df.anexo.eq("RREO-Anexo 07") & df.cod_conta.eq("SaldoTotal")
+            & df.conta.str.startswith("TOTAL (III)", na=False)
+            & df.coluna.str.startswith("Saldo Total", na=False), "valor"]
+        if len(total) == 1:
+            x = Decimal(str(total.iloc[0]))
+            if x.is_finite() and x >= 0 and x * 100 == int(x * 100):
+                return x
+    except Exception:
+        LOG.exception("Anexo 7 incompatível IBGE=%s ano=%s mês=%s", p.get("ibge"), p["ano"], p["fim"])
+    return None

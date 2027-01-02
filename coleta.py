@@ -168,6 +168,8 @@ def interromper():
 
 def iniciar(slug, p, antigo):
     interromper()
+    import msc_liquidez
+    msc_liquidez.atualizar(p["ibge"], p["ano"])
     reserva = {}
     if antigo and any(antigo.get(k) != p.get(k) for k in ("ibge", "ano", "fim")):
         antigo = {}
