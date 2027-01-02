@@ -16,6 +16,9 @@ ALIAS = {
         "cdfonterecurso",
         "codigofonterecurso",
         "cdfr",
+        "fr",
+        "codigofonte",
+        "fonte",
     ],
     "fonte_stn": [
         "fontestn",
@@ -29,6 +32,24 @@ ALIAS = {
         "frstn",
     ],
 }
+
+
+
+
+def codigo_msc(valor, ano_fonte=None):
+    """Preserva o complemento. Não infere o exercício pela data do relatório."""
+    texto = str(valor).strip()
+    if not re.fullmatch(r"[0-9]+(?:[. -][0-9]+)*", texto):
+        return ""
+    digitos = re.sub(r"[. -]", "", texto)
+    ano = str(ano_fonte).strip()
+    if len(digitos) in (3, 7) and ano in ("1", "2", "9"):
+        digitos = ano + digitos
+    if len(digitos) not in (4, 8) or digitos[0] not in "129":
+        return ""
+    if ano in ("1", "2", "9") and ano != digitos[0]:
+        return ""
+    return digitos
 
 
 def codigo(v, campo):
@@ -45,6 +66,8 @@ def codigo(v, campo):
         return ""
     cod = m[1]
     if campo == "ds_fonte_recurso":
+        if cod in ("001", "091"):
+            return cod[-2:]
         return cod.zfill(2) if re.fullmatch(r"\d{1,2}",cod) else ""
     return cod
 
@@ -94,3 +117,32 @@ def validar(fr, stn):
             raise ValueError("Informe o código local da fonte com dois dígitos.")
         valores.append(cod)
     return tuple(valores)
+
+
+# Agrupamento gerencial solicitado pela VS. Não substitui o código local do Audesp.
+MAPA_ESTIMADO = {
+    "1500": "01", "2500": "91", "1501": "01", "2501": "91",
+    "1540": "02", "1541": "02", "1542": "02", "1543": "02",
+    "1550": "05", "1600": "05", "1621": "02", "1660": "05",
+    "1700": "05", "1701": "02", "1750": "01", "1751": "01",
+    "1800": "04", "1801": "04",
+}
+
+
+def fonte_msc(registro):
+    """O campo FR da MSC é nacional. Não completar dígitos por suposição."""
+    r = {str(k).lower(): v for k, v in registro.items()}
+    candidatos = [r.get(k) for k in ("fonte_recursos", "fonte_recurso", "fr",
+                                       "codigo_fonte", "fonte", "recurso")]
+    candidatos.extend(r.get(f"ic{i}") for i in range(1, 7)
+                      if str(r.get(f"tipo{i}")).strip().upper() == "FR")
+    codigos = set()
+    for bruto in candidatos:
+        if bruto is None or not str(bruto).strip():
+            continue
+        texto = re.sub(r"^([0-9]{3,4}|[0-9]{7,8})[.]0$", r"\1", str(bruto).strip())
+        codigos.add(codigo_msc(texto, r.get("ano_fonte_recursos")))
+    if not codigos or "" in codigos or len({v[:4] for v in codigos}) != 1:
+        return ""
+    detalhes = {v for v in codigos if len(v) == 8}
+    return max(codigos, key=len) if len(detalhes) <= 1 else ""

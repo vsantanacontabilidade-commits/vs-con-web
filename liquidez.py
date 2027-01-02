@@ -125,13 +125,12 @@ def tesouro(p,d):
     """Exige códigos locais e a mesma abrangência dos dois exercícios."""
     import tcesp
     import fontes_recurso as fr
-    from gerencial import recortar
     if p.get("filtro_fonte"):
         return
     if any(d.get(k) is None for k in ("dot","emp","liq","pago")):
         por_fonte=[]
         for codigo in ("01","91"):
-            v,_,cobertura,_=recortar(dict(p,filtro_fonte=("Fonte de recurso",codigo)))
+            v,cobertura=msc.execucao_local(p,codigo)
             por_fonte.append((v,cobertura))
         for k,n in (("dot","Dotação atualizada"),("emp","Empenhada"),("liq","Liquidada"),("pago","Paga")):
             if d.get(k) is None and all(v.get(n) is not None and (k=="dot" or n in ok) for v,ok in por_fonte):
@@ -151,6 +150,16 @@ def tesouro(p,d):
         d["rec"]=cent(base*(1+D(str(p["taxa_cenario"]))/100))
 
 
+def status_auditoria(resultado, notas):
+    """A classificação se refere somente à coluna de liquidez do período."""
+    if resultado["atual"] is None:
+        return "BLOQUEADO"
+    if (any(msc.ALERTA in n or "diverge" in n or "sem conversão" in n for n in notas)
+            or any("presumido" in n for n in resultado["avisos"])):
+        return "ALERTA_DIVERGENCIA"
+    return "APROVADO"
+
+
 def montar(p,paginas,entradas):
     qs=[q for pg in paginas for q in pg]
     def linhas(prefixo):
@@ -158,6 +167,7 @@ def montar(p,paginas,entradas):
     saida=[]
     foto=None
     nacional=False
+    p=dict(p, _execucao_local={})  # restrito a esta montagem e a este órgão
     for escopo,fonte,dados in entradas:
         d=dict(dados)
         def preencher(k,v):
@@ -217,7 +227,7 @@ def montar(p,paginas,entradas):
                 msc.LOG.exception("Liquidez IBGE=%s ano=%s mês=%s",p["ibge"],p["ano"],p["fim"])
                 notas=[msc.ALERTA]
         # Dados da consulta e valores explícitos precedem o histórico.
-        anterior=d.get("_anterior")
+        anterior=None if fonte and nacional else d.get("_anterior")
         if anterior:
             for k,v in anterior.items():
                 if k=="rp" and (d.get("proc") is not None or d.get("nproc") is not None):
@@ -251,11 +261,19 @@ def montar(p,paginas,entradas):
                     msc.LOG.exception("Projeção de repasse IBGE=%s ano=%s mês=%s",p["ibge"],p["ano"],p["fim"])
                     notas.append(msc.ALERTA)
         resultado=calcular(p["fim"],d,escopo)
+        if foto:
+            status=status_auditoria(resultado,notas)
+            msc.LOG.info("Liquidez %s IBGE=%s ano=%s mês=%s órgão=%s fonte=%s",
+                         status,p["ibge"],p["ano"],p["fim"],escopo,fonte or p.get("filtro_fonte"))
+            if status=="BLOQUEADO":
+                notas.append(msc.ALERTA)
         resultado["avisos"][:0]=notas
-        if foto and foto[1] and foto[1]!=p["fim"]:
-            resultado["integral"]=resultado["ritmo"]=None
+        if d.get("_mes_msc") is not None:
+            resultado["referencia"] = f"{foto[1]:02d}/{p['ano']}"
+            for chave in ("integral","ritmo","novos","media","rec","rep"):
+                resultado[chave]=None
         if len(entradas)>1:
-            prefixo=("STN" if nacional else "Tesouro 01 + 91") if fonte else "Todas as fontes"
+            prefixo=("STN 1500 + 2500" if nacional else "Tesouro 01 + 91") if fonte else "Todas as fontes"
             resultado["avisos"]=[prefixo+" — "+a if a.startswith("Faltam") else a for a in resultado["avisos"]]
         if anterior:
             resultado["avisos"].insert(0,"Complemento do PDF anterior da Prefeitura. Confira os saldos.")
@@ -267,9 +285,10 @@ def montar(p,paginas,entradas):
     quadros=resumir(*saida,entradas[0][0],p["fim"])
     if nacional:
         titulo,campos,linhas_base,_=quadros[0]
-        quadros[0]=(titulo,campos,linhas_base,"A coluna STN já integra o total.")
-        for _,campos,_,_ in quadros:
-            campos[2]="STN • 1500 + 2500"
+        quadros[0]=(titulo,campos,linhas_base,"O recorte STN 1500 + 2500 já integra o total.")
+        campos[2]="STN • 1500 + 2500"
+        if saida[1].get("referencia"):
+            campos[2]+=" • "+saida[1]["referencia"]
     return quadros
 
 
@@ -277,6 +296,10 @@ def resumir(geral, tesouro, escopo, mes, rotulo=None):
     """Dois recortes não aditivos. O Tesouro agrupa 01 e 91."""
     unico=tesouro is None
     campos=["Composição",rotulo] if unico else ["Composição","Todas as fontes","Tesouro • 01 + 91"]
+
+    for indice, coluna in enumerate((geral,tesouro), start=1):
+        if coluna and coluna.get("referencia"):
+            campos[indice] += " • " + coluna["referencia"]
 
     def linha(nome, chave):
         return [nome,fmt(geral[chave])] + ([] if unico else [fmt(tesouro[chave])])
@@ -377,3 +400,110 @@ def recuperar_pdf(data, p):
             raise ValueError
         saida.append(d)
     return saida
+
+
+class MotorApuracaoVSCon:
+    """Adaptador para quadros acumulados de um único ente e órgão já selecionados.
+
+    Sem natureza, o valor é o saldo líquido na natureza normal da conta.
+    As projeções deste adaptador consideram só a despesa futura.
+    """
+    def __init__(self, df_msc, df_orcamento):
+        self.msc = df_msc
+        self.orcamento = df_orcamento
+
+    @staticmethod
+    def _normalizar_fontes(df, ano, corte):
+        import pandas as pd
+        import fontes_recurso as fr
+        d = df.copy()
+        datas = d["competencia"].astype(str).str.strip()
+        datas = datas.str.replace(r"^(\d{1,2})/(\d{4})$", r"\2-\1-01", regex=True)
+        datas = datas.str.replace(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", r"\3-\2-\1", regex=True)
+        datas = pd.to_datetime(datas, format="mixed", dayfirst=False, errors="coerce")
+        if datas.isna().any():
+            raise ValueError("Competência inválida")
+        d = d.assign(mes=datas.dt.month).loc[(datas.dt.year == ano) & (datas.dt.month <= corte)].copy()
+        def grupo(v):
+            local = fr.codigo(v, "ds_fonte_recurso")
+            nacional = fr.fonte_msc({"fr":v})
+            if local:
+                return "local", local in ("01","91")
+            if nacional:
+                return "stn", nacional[:4] in ("1500","2500")
+            return "", False
+        fontes = d["fonte_recurso"].map(grupo)
+        return d.assign(sistema=fontes.str[0], tesouro=fontes.str[1])
+
+    def gerar_quadro_liquidez(self, ano, mes_corte):
+        import pandas as pd
+        geral, grupo = "Todas as fontes", "STN - 1500 + 2500 (Tesouro)"
+        colunas = [geral, grupo]
+        resultado = {}
+        try:
+            if not 1 <= mes_corte <= 12:
+                raise ValueError("Corte inválido")
+            mov, orc = (self._normalizar_fontes(df,ano,mes_corte) for df in (self.msc,self.orcamento))
+            if "tipo_valor" in mov:
+                mov = mov.loc[mov.tipo_valor.eq("ending_balance")]
+            for campo in ("ibge","cod_ibge","codigo_ibge","poder_orgao","orgao"):
+                if campo in mov or campo in orc:
+                    ids = pd.concat([df[campo] for df in (mov,orc)]).astype("string").str.strip()
+                    if ids.isna().any() or ids.eq("").any() or ids.nunique()!=1:
+                        raise ValueError("Entes ou órgãos incompatíveis")
+            mov = mov.copy()
+            mov["conta"] = mov.conta_contabil.astype(str).str.replace(".","",regex=False)
+            meses_caixa = set(mov.loc[mov.conta.str.startswith("111"),"mes"])
+            meses_rp = set(mov.loc[mov.conta.str.startswith(("6311","6312","6313","6321")),"mes"])
+            mes = max(meses_caixa & meses_rp & set(orc.mes))
+            mov,orc = (df.loc[df.mes.eq(mes)].copy() for df in (mov,orc))
+            sistemas = set(mov.sistema) | set(orc.sistema)
+            if sistemas == {"local"}:
+                colunas[1] = "Tesouro (01 + 91)"
+            if not mov.conta.str.fullmatch("[0-9]{4,9}").all():
+                raise ValueError("Conta inválida")
+            def moeda(x):
+                n = cent(x)
+                if n is None or not n.is_finite():
+                    raise ValueError("Saldo inválido")
+                return n
+            for filtro,nome in enumerate(colunas):
+                if filtro and sistemas not in ({"local"},{"stn"}):
+                    raise ValueError("Classificações de fonte divergentes ou ausentes")
+                a,b = (df.loc[df.tesouro] if filtro else df for df in (mov,orc))
+                def somar(prefixos, natureza):
+                    linhas = a.loc[a.conta.str.startswith(prefixos)]
+                    if linhas.empty:
+                        return None
+                    total = D(0)
+                    for r in linhas.itertuples():
+                        sinal = getattr(r,"natureza",getattr(r,"natureza_conta",natureza))
+                        if sinal not in ("D","C"):
+                            raise ValueError("Natureza inválida")
+                        total += moeda(r.valor) * (1 if sinal==natureza else -1)
+                    return total
+                d = {k:sum(map(moeda,b[c])) if not b.empty else None for k,c in
+                     zip(("dot","emp","liq","pago"),("dotacao_atualizada","empenhado","liquidado","pago"))}
+                d.update(disp=somar("111","D"),rp=somar(("6311","6312","6313","6321"),"C"),
+                         rec=0,rep=0,inc=0)
+                r = calcular(mes,d)
+                status = "OK"
+                if mes != mes_corte or r["atual"] is None or d["dot"] is None:
+                    status = msc.ALERTA + f" Base {mes:02d}/{ano}."
+                    msc.LOG.warning("%s %s",nome,status)
+                resultado[nome] = dict(dotacao_atualizada=r["dot"],empenhado_periodo=r["emp"],
+                    disponibilidade_financeira=r["disp"],restos_a_pagar_aberto=r["rp"],
+                    liquidados_a_pagar=r["pagar"],empenhados_a_liquidar=r["liquidar"],
+                    liquidez_do_periodo=r["atual"],competencia_usada=f"{mes:02d}/{ano}",
+                    novos_empenhos_media=r["media"] if mes==mes_corte else None,
+                    liquidez_projetada_media=r["ritmo"] if mes==mes_corte else None,
+                    liquidez_projetada_saldo_dotacao=r["integral"] if mes==mes_corte else None,
+                    status_diagnostico=status,avisos=" ".join(r["avisos"]))
+        except Exception:
+            msc.LOG.exception("Falha na apuração de quadros acumulados ano=%s corte=%s",ano,mes_corte)
+        campos = ("dotacao_atualizada","empenhado_periodo","disponibilidade_financeira",
+                  "restos_a_pagar_aberto","liquidados_a_pagar","empenhados_a_liquidar",
+                  "liquidez_do_periodo","competencia_usada","novos_empenhos_media",
+                  "liquidez_projetada_media","liquidez_projetada_saldo_dotacao","status_diagnostico","avisos")
+        return pd.DataFrame({k:resultado.get(k,dict(status_diagnostico=msc.ALERTA))
+                             for k in colunas},index=campos)

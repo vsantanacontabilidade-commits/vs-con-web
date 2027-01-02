@@ -112,7 +112,7 @@ def gravar(ibge, ano, periodo, tipo, df, inicio=None):
             "paga",
         }.issubset(df):
             return False
-    elif tipo in ("msc_liquidez_v1", "msc_liquidez_v2"):
+    elif tipo in ("msc_liquidez_v1", "msc_liquidez_v2", "msc_liquidez_v3", "msc_liquidez_v4"):
         from msc_liquidez import validar
         try:
             validar(df, ibge, ano, periodo)
