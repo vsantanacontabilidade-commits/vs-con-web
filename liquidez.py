@@ -132,7 +132,7 @@ def tesouro(p,d):
         return
     if any(d.get(k) is None for k in ("dot","emp","liq","pago")):
         por_fonte=[]
-        for codigo in ("01","91"):
+        for codigo in fr.TESOURO_LOCAL:
             v,cobertura=msc.execucao_local(p,codigo)
             por_fonte.append((v,cobertura))
         for k,n in (("dot","Dotação atualizada"),("emp","Empenhada"),("liq","Liquidada"),("pago","Paga")):
@@ -459,7 +459,7 @@ class MotorApuracaoVSCon:
             local = fr.codigo(v, "ds_fonte_recurso")
             nacional = fr.fonte_msc({"fr":v})
             if local:
-                return "local", local in ("01","91")
+                return "local", fr.tesouro(local)
             if nacional:
                 return "stn", fr.tesouro(nacional)
             return "", False

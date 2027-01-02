@@ -391,3 +391,27 @@ class IntegracaoTesouro(unittest.TestCase):
         self.assertEqual(q[1][2][-1][2],"73,00")
         self.assertIn("parcial",q[1][1][2])
         self.assertIn(m.ALERTA,q[1][3])
+
+
+class PadraoTesouroTest(unittest.TestCase):
+    def test_normalizacao_por_exercicio(self):
+        from normalizador_tesouro import normalizar_fonte_01_91
+        casos = {
+            "01": [1.0, "01 - TESOURO", "011100000", "1500", "1.500.1001", "1501", 15010000.0],
+            "91": ["091", "91.110.0000", "2500", "2.500.0000", 2501.0, "25010000"],
+            "OUTRAS": [None, pd.NA, "", "1750", "1751", "1540", "1600", "1500x", -1, "101"],
+        }
+        for esperado, valores in casos.items():
+            for valor in valores:
+                with self.subTest(valor=valor):
+                    self.assertEqual(normalizar_fonte_01_91(valor), esperado)
+
+    def test_base_original_e_coluna_ausente(self):
+        from normalizador_tesouro import aplicar_padrao_tesouro
+        df = pd.DataFrame({"FR": ["1501", "2501", "1751", None]}, index=[7, 5, 9, 3])
+        copia = df.copy()
+        saida = aplicar_padrao_tesouro(df, "FR")
+        pd.testing.assert_frame_equal(copia, df)
+        self.assertEqual(saida.fonte_padronizada.tolist(), ["01", "91", "OUTRAS", "OUTRAS"])
+        self.assertEqual(saida.is_tesouro_01_91.tolist(), [True, True, False, False])
+        self.assertFalse(aplicar_padrao_tesouro(df).is_tesouro_01_91.any())

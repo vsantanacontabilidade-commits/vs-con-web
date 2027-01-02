@@ -299,7 +299,7 @@ def execucao_local(p, codigo):
 def conferir_fontes(p):
     """A coluna local só está completa se cada fonte tiver evidência de execução."""
     faltam = []
-    for codigo in ("01", "91"):
+    for codigo in fr.TESOURO_LOCAL:
         v, cobertura = execucao_local(p, codigo)
         if not all(k in cobertura and v.get(k) is not None for k in ("Empenhada", "Liquidada", "Paga")):
             faltam.append(codigo)

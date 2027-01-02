@@ -1,9 +1,11 @@
-"""Identificação de fontes, sem conversão entre classificações."""
+"""Identificação de fontes e agrupamento gerencial do Tesouro."""
 
 import re
 import unicodedata
 
 import pandas as pd
+
+from normalizador_tesouro import FONTES_PROPRIAS_TESOURO, STN_PARA_LOCAL, normalizar_fonte_01_91
 
 CAMPOS = {"Fonte de recurso": "ds_fonte_recurso", "Fonte STN": "fonte_stn"}
 ALIAS = {
@@ -128,7 +130,7 @@ def validar(fr, stn):
 
 # Agrupamento gerencial solicitado pela VS. Não substitui o código local do Audesp.
 MAPA_ESTIMADO = {
-    "1500": "01", "2500": "91", "1501": "01", "2501": "91",
+    **STN_PARA_LOCAL,
     "1540": "02", "1541": "02", "1542": "02", "1543": "02",
     "1550": "05", "1600": "05", "1621": "02", "1660": "05",
     "1700": "05", "1701": "02",
@@ -156,21 +158,12 @@ def fonte_msc(registro):
 
 
 # Recorte gerencial solicitado. O código local informado prevalece sobre o nacional.
-TESOURO_STN = ("1500", "2500", "1501", "2501")
-TESOURO_LOCAL = ("01", "91")
+TESOURO_STN = tuple(STN_PARA_LOCAL)
+TESOURO_LOCAL = tuple(FONTES_PROPRIAS_TESOURO)
 
 
 def tesouro(valor):
-    if pd.isna(valor):
-        return False
-    local = codigo(valor, "ds_fonte_recurso")
-    if local:
-        return local in TESOURO_LOCAL
-    texto = str(valor).strip()
-    if not re.fullmatch(r"[0-9]+(?:[. -][0-9]+)*", texto):
-        return False
-    digitos = re.sub(r"[. -]", "", texto)
-    return (4 <= len(digitos) <= 8 and digitos.startswith(TESOURO_STN))
+    return normalizar_fonte_01_91(valor) in TESOURO_LOCAL
 
 
 def filtro_tesouro(df, local="Fonte de recurso", stn="Fonte STN"):
