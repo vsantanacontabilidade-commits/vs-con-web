@@ -5,7 +5,7 @@ from resumo_vs import valor,fmt
 import re,unicodedata
 
 TITULO="Projeção sazonal até 31/12"
-NOMES={"Saúde":"Saúde • ASPS","Ensino":"Ensino • MDE","Fundeb 70%":"Fundeb • remuneração","ETI":"ETI • Fundeb"}
+NOMES={"Saúde":"Saúde • ASPS","Ensino":"Ensino • MDE","Fundeb 70%":"Fundeb • remuneração","Fundeb 90%":"Fundeb • execução","ETI":"ETI • Fundeb"}
 CENT=D(".01")
 
 def moeda(x):
@@ -59,7 +59,9 @@ def historico(p,ano,mes):
         if df is None or df.empty or not (df.cod_ibge.astype(str).eq(str(p["ibge"])) & df.exercicio.eq(ano) & df.periodo.eq(mes//2)).all():
             return {}
         return oficial(df)
-    except (ValueError,KeyError,TypeError,AttributeError,OSError,RuntimeError):
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Histórico RREO indisponível IBGE=%s ano=%s mês=%s",p.get("ibge"),ano,mes)
         return {}
 
 def serie_orgao(p,ano,mes):
@@ -127,7 +129,7 @@ def quadro(p,quadros):
             if r and "diverg" in r[5].lower():
                 bloqueados.add(k)
             atuais[k]=(valor(r[1]),valor(r[2])) if r else (None,None)
-            pisos[k]=D({"Saúde":15,"Ensino":25,"Fundeb 70%":70,"ETI":4 if ano==2026 else 8}[k])
+            pisos[k]=D({"Saúde":15,"Ensino":25,"Fundeb 70%":70,"Fundeb 90%":90,"ETI":4 if ano==2026 else 8}[k])
     else:
         from gerencial import recortar
         v,_,ok,_=recortar(p)
@@ -140,11 +142,13 @@ def quadro(p,quadros):
         if reps and reps[-1][0]=="Acumulado" and len(reps)==m+1 and all(r[-1]!="Divergência" for r in reps):
             atuais[nome]=(valor(reps[-1][4]),atuais[nome][1])
     linhas=[]
+    lineares=[]
+    estimadas={}
     with st.expander("Sazonalidade e memória de cálculo"):
         st.caption("A projeção usa a mediana do crescimento entre o acumulado no mesmo mês e o encerramento de até três exercícios anteriores. Receitas e despesas são estimadas separadamente. O crescimento já ajusta a escala atual. Não há segunda correção pela inflação.")
         aproximar=False
         if fiscal:
-            aproximar=st.checkbox("Estimar bases ausentes a partir dos valores e percentuais publicados",key="saz_estim"+chave)
+            aproximar=st.checkbox("Estimar bases ausentes a partir dos valores e percentuais publicados",value=True,key="saz_estim"+chave)
             st.caption("A reconstrução é aproximada por causa do arredondamento dos percentuais. Não substitui os balancetes.")
             st.caption("Referência municipal. Use bases legais e despesas elegíveis acumuladas. Não some os pisos. Para ETI, confirme a aplicabilidade da regra e as matrículas elegíveis. Não use séries anteriores a 2026.")
         else:
@@ -156,9 +160,9 @@ def quadro(p,quadros):
         if fiscal and not m%2:
             corrente=historico(p,ano,m)
             for k,(base,uso) in list(atuais.items()):
-                if uso is None and k in corrente:
+                if uso is None and k in corrente and k not in bloqueados:
                     atuais[k]=(base,corrente[k])
-                if aproximar and base is None and "base "+k in corrente and atuais[k][1]==corrente.get(k):
+                if aproximar and k not in bloqueados and base is None and "base "+k in corrente and atuais[k][1]==corrente.get(k):
                     atuais[k]=(corrente["base "+k],atuais[k][1])
         hist=[]
         for y in range(ano-1,max(ano-4,2021),-1):
@@ -193,10 +197,11 @@ def quadro(p,quadros):
             st.caption("A despesa futura de pessoal já deve integrar os empenhos futuros. Confira eventuais devoluções e informe os repasses líquidos.")
         manual=[]
         for k,(base,uso) in atuais.items():
-            if aproximar and base is None and uso and k!="ETI":
+            if aproximar and not m%2 and uso and k not in bloqueados and k not in ("ETI","Fundeb 90%"):
                 r=limites.get(NOMES[k])
-                if r and valor(r[4]) and valor(r[4])>0:
+                if r and isinstance(r,list) and r[1]=="—" and valor(r[2])==uso and valor(r[4]) and valor(r[4])>0:
                     base=moeda(uso*100/valor(r[4]))
+                    estimadas[k]=base
             dot=None if fiscal else v.get("Dotação atualizada")
             manual.append([k,fmt(pisos[k])+"%" if fiscal else "—",base,uso,None,None,dot])
         manual=editar(manual,["Indicador","Piso",b+" acumulada" if fiscal else "Ingressos acumulados","Aplicado","Receita futura","Despesa futura","Dotação anual"],"saz_atual")
@@ -204,20 +209,31 @@ def quadro(p,quadros):
             pares=[r for r in hist if r[0]==k]
             receita=estimar(base,[(r[2],r[3]) for r in pares],rf)
             gasto=estimar(uso,[(r[4],r[5]) for r in pares],df)
+            if fiscal and k not in bloqueados and 1 <= m < 12:
+                if receita is None and rf is None and base is not None and base>0:
+                    receita=moeda(base*12/m)
+                    lineares.append(k+" (base)")
+                if gasto is None and df is None and uso is not None and uso>=0:
+                    gasto=moeda(uso*12/m)
+                    lineares.append(k+" (despesa)")
             row=linha(k,pisos.get(k),base,uso,receita,gasto,dot)
-            if aproximar and row[-1]=="Piso projetado":
+            if (k in estimadas or any(v.startswith(k+" (") for v in lineares)) and row[-1]=="Piso projetado":
                 row[-1]="Estimativa"
             if k in bloqueados:
                 row=[k,"—","—","—","—","—","Conciliar bases"]
             if fiscal:
-                row[0]=k if k=="Fundeb 70%" else k+" ("+str(pisos[k])+"%)"
+                row[0]=k if k in ("Fundeb 70%","Fundeb 90%") else k+" ("+str(pisos[k])+"%)"
             linhas.append(row)
             def origem(i,prev):
                 if prev is not None:return "previsão informada"
                 return ", ".join(r[1] for r in pares if None not in r[i:i+2] and r[i+1]>=r[i]>0) or "sem série"
             st.caption(k+" — receitas em "+origem(2,rf)+" e despesas em "+origem(4,df)+".")
     if fiscal:
-        return TITULO,["Aplicação","Base anual","Aplicado","Até 31/12","Índice","Falta adicional","Situação"],linhas,"Pisos municipais. Diferença após a despesa prevista. Sem soma entre aplicações. Estimativa sujeita à conferência de elegibilidade e dotação."+(" Simulação com bases aproximadas." if aproximar else "")
+        for k,estimativa in estimadas.items():
+            # Só para exibição. O prefixo impede tratar a estimativa como saldo declarado.
+            limites[NOMES[k]][1]="Est. "+fmt(estimativa)
+        metodo = " Média mensal até o corte × 12 para " + ", ".join(lineares) + "." if lineares else ""
+        return TITULO,["Aplicação","Base anual","Aplicado","Até 31/12","Índice","Falta adicional","Situação"],linhas,"Pisos municipais. Diferença após a despesa prevista. Sem soma entre aplicações. Estimativa sujeita à conferência de elegibilidade e dotação."+(" Simulação com bases aproximadas." if estimadas or (aproximar and any(r[2] is not None for r in hist)) else "")+metodo
     r=linhas[0]
     saldo=valor(r[1])-valor(r[3]) if None not in (valor(r[1]),valor(r[3])) else None
     return TITULO,["Recorte","Ingressos anuais","Empenhado","Até 31/12","Dotação","Saldo estimado","Situação"],[[r[0],*r[1:4],fmt(dot),fmt(saldo),r[-1]]],"Ingressos menos empenhos projetados. Indicador gerencial, sem atribuição dos pisos municipais ao órgão."

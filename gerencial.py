@@ -328,6 +328,7 @@ def quadros(
         )
     limites = []
     divergencias = []
+    falha_anexo = False
     if ano is None and "exercicio" in d and not d.empty:
         ano = int(d.exercicio.iloc[0])
     codigos = [
@@ -340,37 +341,55 @@ def quadros(
     ):
         oficial_pct = publicado = None
         conflito = False
-        if i < 3 and not s.empty:
+        if not s.empty:
             from tce_aplicacoes import normal
-            linhas = s[s.cod_conta.eq(codigos[i])]
+            linhas = s[s.cod_conta.eq(codigos[i])] if i < 3 else s.iloc[:0]
             if linhas.empty:
                 termos = s.conta.fillna("").map(normal)
                 alvos = (
                     termos.str.contains("MANUTENCAO E DESENVOLVIMENTO DO ENSINO") & ~termos.str.contains("FUNDEB"),
                     termos.str.contains("FUNDEB") & termos.str.contains("REMUNERACAO") & ~termos.str.contains("VAAT|VAAR"),
                     termos.str.contains(r"ACOES E SERVICOS PUBLICOS DE SAUDE|\bASPS\b"),
+                    # Indicadores explícitos, sem confundir transferências com execução.
+                    termos.str.fullmatch(r"(?:EXECUCAO|APLICACAO) TOTAL (?:DOS RECURSOS )?DO FUNDEB(?: \(90%\))?"),
+                    termos.str.fullmatch(r"(?:ETI|EDUCACAO EM TEMPO INTEGRAL) (?:COM RECURSOS DO |[-] )?FUNDEB"),
                 )
                 linhas = s.loc[alvos[i]]
             colunas = linhas.coluna.fillna("").map(normal)
             def unico(padrao):
-                nonlocal conflito
-                serie = linhas.loc[colunas.str.fullmatch(padrao),"valor"].dropna().unique()
+                nonlocal conflito, falha_anexo
+                from math import isfinite
+                try:
+                    serie = pd.to_numeric(linhas.loc[colunas.str.fullmatch(padrao),"valor"].dropna(), errors="raise").unique()
+                    if any(not isfinite(x) or x < 0 for x in serie):
+                        raise ValueError("Valor fora do domínio")
+                except (TypeError, ValueError, OverflowError):
+                    import logging
+                    logging.getLogger(__name__).exception("RREO anexo 14 ano=%s bimestre=%s indicador=%s",ano,b,nome)
+                    falha_anexo=True
+                    conflito=True
+                    return None
                 if len(serie)>1:
                     conflito=True
                 return float(serie[0]) if len(serie)==1 else None
             periodo = r"(?: ATE O BIMESTRE| NO EXERCICIO)?(?: \([A-Z]\))?"
             oficial_pct = unico(r"(?:% APLICAD[OA]|PERCENTUAL APLICAD[OA])"+periodo)
             publicado = unico(r"VALOR APURADO"+periodo)
+            base_rreo = unico(r"BASE DE CALCULO"+periodo)
             if linhas[["cod_conta","conta"]].drop_duplicates().shape[0]>1:
                 conflito=True
-                publicado=oficial_pct=None
+                publicado=oficial_pct=base_rreo=None
+            if base_rreo is not None:
+                if base is not None and fmt(base)!=fmt(base_rreo):
+                    conflito=True
+                elif not conflito:
+                    base=base_rreo
+        if uso is None and not conflito:
+            uso=publicado
+        local=conf.percentual(uso,base)
         indice = local if local is not None else oficial_pct
         if publicado is not None and uso is not None and fmt(uso)!=fmt(publicado):
             conflito=True
-        if local is None and oficial_pct is not None:
-            base,uso=None,publicado
-        elif uso is None and publicado is not None and local is None:
-            uso=publicado
         status = (
             "Sem apuração"
             if indice is None
@@ -485,6 +504,9 @@ def quadros(
         + (" RGF até " + ref + "." if ref else " RGF indisponível.")
         + " Sem apuração não significa zero."
     )
+    if falha_anexo:
+        from msc_liquidez import ALERTA
+        nota += " " + ALERTA
     if divergencias:
         nota += " Conciliar " + ", ".join(divergencias) + "."
     if saldos:
