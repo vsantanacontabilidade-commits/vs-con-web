@@ -112,6 +112,12 @@ def gravar(ibge, ano, periodo, tipo, df, inicio=None):
             "paga",
         }.issubset(df):
             return False
+    elif tipo == "msc_liquidez_v1":
+        from msc_liquidez import validar
+        try:
+            validar(df, ibge, ano, periodo)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            return False
     elif tipo == "msc_camara":
         if (
             len(df) != 1

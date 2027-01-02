@@ -139,8 +139,10 @@ def orientar_recorte(texto,itens):
 
 
 def painel(p,qs,tc=None):
+    from auditoria_camara import conferir_quadros
     import streamlit as st
     itens=conferir(qs,p["ano"])
+    itens.extend(conferir_quadros(p, qs))
     acompanhamento(p,qs,tc,itens)
     with st.expander("Conferências e origem dos dados"):
         st.caption(f"{p['mun_nome']} - {p.get('orgao') or 'Município consolidado'} - {' '.join(p.get('filtro_fonte') or ['Todas as fontes'])} - {p['inicio']:02d} a {p['fim']:02d}/{p['ano']}. A conferência aritmética não valida a classificação contábil.")

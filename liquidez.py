@@ -1,6 +1,7 @@
 """Liquidez gerencial. Todos os fluxos usam o mesmo ente, fonte e data-base."""
 from decimal import Decimal as D, ROUND_HALF_UP
 from resumo_vs import fmt, valor
+import msc_liquidez as msc
 
 CAMPOS = {
     "disp":"Disponibilidade final bruta", "proc":"RP processados em aberto",
@@ -21,8 +22,15 @@ def saldo(base,*menos):
 def calcular(mes, dados, escopo="Prefeitura"):
     if not 1<=mes<=12:
         raise ValueError("Mês inválido.")
+    if isinstance(dados.get("ajuste"), str) and not dados["ajuste"].strip():
+        dados = dict(dados, ajuste=None)
     disp,proc,nproc,aj,dot,e,l,p,rec,rep,inc=[cent(dados.get(k)) for k in CAMPOS]
     avisos=[]
+    if aj is None or aj == 0:
+        aj=D("0.00")
+        avisos.append("Ajuste extraorçamentário em R$ 0,00. " + (
+            "Valor presumido por falta de informação." if dados.get("ajuste") is None
+            else "Zero informado."))
     if escopo=="Consolidado":
         rep=inc=D(0)
         avisos.append("Repasses internos eliminados no consolidado.")
@@ -103,9 +111,14 @@ def completar_rp(p,d,fonte,linhas):
     rp=linhas(f"Restos a pagar por fonte • {p['ano']}")
     if all(d.get(k) is None for k in ("proc","nproc","rp")):
         codigos=("01","91") if fonte else ("Total informado",)
-        saldos=[valor(r[-1]) for r in rp if r[0] in codigos]
+        if fonte and any(sum(r[0] == k for r in rp) != 1 for k in codigos):
+            return
+        saldos=[valor(r[-1]) for r in rp if r[0] in codigos or
+                (not fonte and r[0] == "Total")]
         if len(saldos)==len(codigos) and None not in saldos:
             d["rp"]=sum(saldos)
+        elif not fonte and (not rp or rp[0][0]=="Sem abertura"):
+            d["rp"]=msc.saldo_anexo7(p)
 
 
 def tesouro(p,d):
@@ -143,6 +156,8 @@ def montar(p,paginas,entradas):
     def linhas(prefixo):
         return next((q[2] for q in qs if q[0].startswith(prefixo)),[])
     saida=[]
+    foto=None
+    nacional=False
     for escopo,fonte,dados in entradas:
         d=dict(dados)
         def preencher(k,v):
@@ -166,9 +181,14 @@ def montar(p,paginas,entradas):
                     valores=[valor(x) for x in coluna]
                     if d.get(k) is None and None not in valores:
                         d[k]=sum(valores)
-            if not fonte and "rp" not in d and not p.get("orgao") and not p.get("filtro_fonte"):
+            if not fonte and d.get("rp") is None and not p.get("orgao") and not p.get("filtro_fonte"):
+                # Usar somente o quadro do Executivo da própria competência.
+                total_exec = next((valor(r[-1]) for r in linhas("Restos a pagar do Executivo")
+                                   if r[0] == "Total"), None)
+                if total_exec is not None and d.get("proc") is None and d.get("nproc") is None:
+                    d["rp"] = total_exec
                 for r in linhas("Restos a pagar do Executivo"):
-                    if r[0] in ("Processados","Não processados"):
+                    if d.get("rp") is None and r[0] in ("Processados","Não processados"):
                         preencher("proc" if r[0]=="Processados" else "nproc",r[-1])
         elif not fonte and escopo=="Consolidado" and not p.get("filtro_fonte"):
             for r in linhas("Despesas por natureza • "+str(p["ano"])):
@@ -186,6 +206,16 @@ def montar(p,paginas,entradas):
             for r in linhas("Orçamento e arrecadação • comparação anual"):
                 if r[0].startswith("Projeção de "):
                     preencher("rec",r[1])
+        notas=[]
+        if msc.aplicavel(p,escopo):
+            try:
+                if foto is None:
+                    foto=msc.carregar(p)
+                notas,stn=msc.completar(p,escopo,fonte,d,dados,foto)
+                nacional=nacional or stn
+            except Exception:
+                msc.LOG.exception("Liquidez IBGE=%s ano=%s mês=%s",p["ibge"],p["ano"],p["fim"])
+                notas=[msc.ALERTA]
         # Dados da consulta e valores explícitos precedem o histórico.
         anterior=d.get("_anterior")
         if anterior:
@@ -195,8 +225,11 @@ def montar(p,paginas,entradas):
                 if d.get(k) is None:
                     d[k]=v
         resultado=calcular(p["fim"],d,escopo)
+        resultado["avisos"][:0]=notas
+        if foto and foto[1] and foto[1]!=p["fim"]:
+            resultado["integral"]=resultado["ritmo"]=None
         if len(entradas)>1:
-            prefixo="Tesouro 01 + 91" if fonte else "Todas as fontes"
+            prefixo=("STN" if nacional else "Tesouro 01 + 91") if fonte else "Todas as fontes"
             resultado["avisos"]=[prefixo+" — "+a if a.startswith("Faltam") else a for a in resultado["avisos"]]
         if anterior:
             resultado["avisos"].insert(0,"Complemento do PDF anterior da Prefeitura. Confira os saldos.")
@@ -205,7 +238,13 @@ def montar(p,paginas,entradas):
         perfil=entradas[0][0]
         rotulo="Fonte "+str(p["filtro_fonte"][1]) if p.get("filtro_fonte") else "Todas as fontes"
         return resumir(saida[0],None,perfil,p["fim"],rotulo)
-    return resumir(*saida,entradas[0][0],p["fim"])
+    quadros=resumir(*saida,entradas[0][0],p["fim"])
+    if nacional:
+        titulo,campos,linhas_base,_=quadros[0]
+        quadros[0]=(titulo,campos,linhas_base,"A coluna STN já integra o consolidado.")
+        for _,campos,_,_ in quadros:
+            campos[2]="STN • 1500 + 2500"
+    return quadros
 
 
 def resumir(geral, tesouro, escopo, mes, rotulo=None):
