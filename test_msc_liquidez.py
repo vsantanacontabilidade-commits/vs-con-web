@@ -261,3 +261,65 @@ class LiquidezMSC(unittest.TestCase):
             _, est = m.completar(p,"Prefeitura",True,manual,manual.copy(),(base(),10,""))
             self.assertFalse(est)
             self.assertEqual(manual,dict(rec=15))
+
+class CortesMSC(unittest.TestCase):
+    def motor(self,fonte="1500"):
+        meses = ["2025-12-31","01/10/2026","12/2026"]
+        a = pd.DataFrame([(mes, conta, fonte, v) for mes in meses for conta,v in
+                          [("111110000",0),("111310000",100),("632100000",5),("632200000",400)]],
+                         columns=["competencia","conta_contabil","fonte_recurso","valor"])
+        b = pd.DataFrame([(mes,fonte,200,120,100,90) for mes in meses],
+                         columns=["competencia","fonte_recurso","dotacao_atualizada","empenhado","liquidado","pago"])
+        return l.MotorApuracaoVSCon(a,b)
+
+    def test_dezembro_real_ou_simulado(self):
+        motor=self.motor("1.500.0000")
+        dez=motor.gerar_quadro_liquidez(2026,12)
+        for c in dez:
+            self.assertEqual(dez[c]["liquidez_do_periodo"],65)
+            self.assertEqual(dez[c]["liquidez_projetada_media"],65)
+            self.assertEqual(dez[c]["liquidez_projetada_saldo_dotacao"],65)
+            self.assertEqual(dez[c]["novos_empenhos_media"],0)
+        out=motor.gerar_quadro_liquidez(2026,10)
+        self.assertEqual(out.iloc[:,1]["liquidez_projetada_media"],41)
+        self.assertEqual(out.iloc[:,1]["liquidez_projetada_saldo_dotacao"],-15)
+
+    def test_sem_mistura_e_saldo_zero(self):
+        motor=self.motor("01")
+        motor.msc.loc[motor.msc.conta_contabil.str.startswith("111"),"valor"]=0
+        self.assertEqual(motor.gerar_quadro_liquidez(2026,12)["Tesouro (01 + 91)"]["status_diagnostico"],"OK")
+        motor.msc=motor.msc.iloc[:-2]
+        q=motor.gerar_quadro_liquidez(2026,12)
+        self.assertEqual(q.iloc[0,0],200)
+        self.assertEqual(q.loc["competencia_usada"].iloc[1],"10/2026")
+        self.assertTrue(pd.isna(q.loc["liquidez_projetada_media"].iloc[1]))
+        self.assertIn(m.ALERTA,q.loc["status_diagnostico"].iloc[0])
+
+    def test_isolamento_ente(self):
+        motor=self.motor()
+        motor.msc["ibge"]="3502903"
+        motor.orcamento["ibge"]="3510302"
+        with self.assertLogs(m.LOG):
+            q=motor.gerar_quadro_liquidez(2026,12)
+        self.assertTrue(q.loc["liquidez_do_periodo"].isna().all())
+
+    def test_quadro_dezembro_sem_fechamento(self):
+        df=base()
+        df=pd.concat([df,df.assign(fonte="1501")])
+        with patch.object(m,"carregar",return_value=(df,10,"")):
+            q=l.montar(dict(P,fim=12),[],[("Consolidado","",{}),("Consolidado","01 + 91",{})])
+        self.assertEqual(len(q),2)
+        self.assertIn("10/2026",q[1][1][2])
+        self.assertIn("1500 + 2500",q[1][1][2])
+        self.assertEqual(q[1][2][-1][1:],["130,00","65,00"])
+        self.assertIn(m.ALERTA,q[1][3])
+
+    def test_reserva_apos_timeout(self):
+        df=base()
+        with patch.object(m.st,"session_state",{}), patch.object(m.db,"consulta",side_effect=TimeoutError()), patch.object(
+                m.db,"carregar_lote",return_value={(10,m.TIPO):df}) as ler, self.assertLogs(m.LOG):
+            foto,mes,aviso=m.carregar(dict(P,fim=12))
+        ler.assert_called_once_with("3502903",2026,1,11,(m.TIPO,))
+        self.assertIs(foto,df)
+        self.assertEqual(mes,10)
+        self.assertIn(m.ALERTA,aviso)

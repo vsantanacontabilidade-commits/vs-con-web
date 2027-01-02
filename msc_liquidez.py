@@ -120,7 +120,19 @@ def carregar(p):
             break
         except Exception:
             LOG.exception("Falha na MSC de liquidez IBGE=%s ano=%s mês=%s", ibge, ano, mes)
-            break  # falha de transporte não demonstra ausência da competência
+            # Não repetir uma falha de transporte para cada mês. Preservar a última base local.
+            try:
+                anteriores = db.carregar_lote(ibge, ano, 1, mes - 1, (TIPO,)) if mes > 1 else {}
+                for ref in range(mes - 1, 0, -1):
+                    salvo = anteriores.get((ref, TIPO))
+                    if salvo is None:
+                        continue
+                    validar(salvo, ibge, ano, ref)
+                    resultado = (salvo, ref, ALERTA + " Falha de consulta. Última cópia local.")
+                    break
+            except Exception:
+                LOG.exception("Reserva MSC indisponível IBGE=%s ano=%s", ibge, ano)
+            break
     st.session_state[chave] = (fim, time.monotonic(), resultado)
     return resultado
 
@@ -185,7 +197,7 @@ def despesas_estimadas(p):
     return saida
 
 
-def recortar(df, p, escopo, tesouro):
+def recortar(df, p, escopo, tesouro, *, stn_500=False):
     df = por_orgao(df, p, escopo)
     filtro = p.get("filtro_fonte")
     if filtro or tesouro:
@@ -203,7 +215,11 @@ def recortar(df, p, escopo, tesouro):
                 return {}  # uma fonte agregada não comprova seu detalhamento
             df = df.loc[codigos.str.startswith(alvo)]
         else:
-            df = df.loc[codigos.str[:4].map(MAPA_ESTIMADO).isin(["01", "91"])]
+            prefixos = codigos.str[:4]
+            if stn_500:
+                df = df.loc[prefixos.isin(("1500", "2500"))]
+            else:
+                df = df.loc[prefixos.map(MAPA_ESTIMADO).isin(["01", "91"])]
     v = {k: Decimal(int(x))/100 for k, x in df.groupby("grupo").centavos.sum().items()}
     saida = {k: v[k] for k in ("disp", "rp") if k in v}
     if "pago" in v:
@@ -295,13 +311,16 @@ def completar(p, escopo, fonte, dados, manual, foto):
     notas = [aviso] if aviso else []
     if df is None:
         return notas, False
+    if not mes or not 1 <= mes <= p["fim"]:
+        LOG.error("Competência MSC fora do corte IBGE=%s ano=%s mês=%s", p["ibge"], p["ano"], mes)
+        return notas + [ALERTA], False
     for campo, esperado in (("ibge", str(p["ibge"])), ("ano", p["ano"]), ("mes", mes)):
         if campo in df and not df[campo].eq(esperado).all():
             LOG.error("Base incompatível campo=%s IBGE=%s ano=%s mês=%s", campo, p["ibge"], p["ano"], mes)
             return notas + [ALERTA, "Base MSC incompatível com a consulta."], False
     if fonte and not p.get("filtro_fonte") and mes == p["fim"]:
         notas.extend(conferir_fontes(p))
-    saldos = recortar(df, p, escopo, fonte)
+    saldos = recortar(df, p, escopo, fonte, stn_500=True)
     if not saldos:
         LOG.warning("MSC sem saldo IBGE=%s ano=%s mês=%s escopo=%s fonte=%s PO presentes=%s",
                     p["ibge"], p["ano"], mes, escopo, fonte or p.get("filtro_fonte"),
@@ -322,6 +341,7 @@ def completar(p, escopo, fonte, dados, manual, foto):
             return notas, False
         # Todos os componentes da posição anterior vêm da mesma fotografia.
         dados.clear()
+        dados["_mes_msc"] = mes
         notas.append("Liquidez na data da MSC. Sem projeção para o corte solicitado.")
     elif fonte and dados.get("rec") is not None and all(
             v is None or (k == "inc" and v == 0) for k, v in dados.items() if k != "rec") and manual.get("rec") is None:
@@ -341,7 +361,7 @@ def completar(p, escopo, fonte, dados, manual, foto):
         notas.append(f"MSC {mes:02d}/{p['ano']} · Caixa 1.1.1 e execução da classe 6.")
     if fonte:
         notas.append(ALERTA)
-        notas.append("Tesouro estimado pela MSC (1500, 2500, 1501, 2501, 1750 e 1751). Confirmar 01 e 91 no Audesp.")
+        notas.append("STN 1500 + 2500. O agrupamento estimado de despesas por fonte tem abrangência diferente. Confirmar 01 e 91 no Audesp.")
     if (dados.get("disp") is None or
             (dados.get("rp") is None and (dados.get("proc") is None or dados.get("nproc") is None))):
         notas.append(ALERTA)
