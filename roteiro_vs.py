@@ -481,13 +481,25 @@ def fonte(p, doc):
             doc,
             "Complemento da VS. O total abrange as fontes informadas.",
         )
-    q, _ = an.por_grupo(p, "des", classificar)
-    if not q or q[2][0][0] == "Sem fonte identificada":
+    import msc_liquidez as msc
+    try:
+        q, _ = an.por_grupo(p, "des", classificar)
+    except Exception:
+        msc.LOG.exception("Despesa local IBGE=%s ano=%s mês=%s", p.get("ibge"), ano, p.get("fim"))
+        q = None
+    if not q or not q[2] or all(r[0] == "Sem fonte identificada" or r[0].startswith("Total") for r in q[2]):
+        try:
+            grupos = msc.despesas_estimadas(p)
+            if grupos:
+                return tabela(f"Despesas por fonte • {ano}", ["Fonte", *DES], grupos,
+                              msc.ALERTA + " Estimativa pela MSC. Sem mapa inclui códigos sem correspondência. Conferir no Audesp.")
+        except Exception:
+            msc.LOG.exception("Despesa MSC IBGE=%s ano=%s mês=%s", p.get("ibge"), ano, p.get("fim"))
         return tabela(
             f"Despesas por fonte • {ano}",
             ["Fonte", *DES],
             {},
-            "Fonte de recurso não informada. Importe o balancete por fonte do exercício.",
+            msc.ALERTA + " Fonte não informada. Importe o balancete por fonte do exercício.",
         )
     return (
         f"Despesas por fonte • {ano}",

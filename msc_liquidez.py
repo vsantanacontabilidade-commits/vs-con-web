@@ -10,11 +10,11 @@ import streamlit as st
 
 import base_fiscal as db
 import fiscal
-from fontes_recurso import codigo_msc, GRUPO_STN
+from fontes_recurso import codigo_msc, fonte_msc, MAPA_ESTIMADO
 import tcesp
 
 LOG = logging.getLogger(__name__)
-TIPO = "msc_liquidez_v3"
+TIPO = "msc_liquidez_v4"
 ALERTA = "DADO PARCIAL / PENDÊNCIA DE FONTE EXTERNA · Potencial Cliente — verificar."
 GRUPOS = {
     "62211": "disponivel", "62212": "indisponivel",
@@ -52,7 +52,7 @@ def buscar(ibge, ano, mes, classe):
             if not grupo:
                 continue
             poder = str(r["poder_orgao"] or "")
-            fonte = codigo_msc(r.get("fonte_recursos"), r.get("ano_fonte_recursos"))
+            fonte = fonte_msc(r)
             valor = Decimal(str(r["valor"])) * 100
             if (not poder.isdigit() or r["natureza_conta"] not in ("C", "D")
                     or not valor.is_finite() or valor < 0 or valor != int(valor)):
@@ -143,7 +143,7 @@ def prefeitura(p):
     }
 
 
-def recortar(df, p, escopo, tesouro):
+def por_orgao(df, p, escopo):
     if escopo == "Câmara":
         df = df.loc[df.poder == "20231"]
     elif escopo == "RPPS":
@@ -151,7 +151,42 @@ def recortar(df, p, escopo, tesouro):
     elif escopo == "Prefeitura" and prefeitura(p):
         df = df.loc[df.poder == "10131"]
     elif escopo != "Consolidado" or p.get("orgao"):
+        return df.iloc[:0]
+    return df
+
+
+def despesas_estimadas(p):
+    """Usar uma única MSC mensal e separar inclusive as linhas sem correspondência."""
+    if p.get("filtro_fonte") or p.get("inicio", 1) != 1:
         return {}
+    escopo = tcesp.categoria(p["orgao"]) if p.get("orgao") else "Consolidado"
+    if not aplicavel(p, escopo):
+        return {}
+    df, mes, _ = carregar(p)
+    if df is None or mes != p["fim"]:
+        return {}
+    validar(df, str(p["ibge"]), p["ano"], mes)
+    df = por_orgao(df, p, escopo)
+    df = df.loc[df.grupo.isin(["disponivel", "indisponivel", "liquidar",
+                               "em_liquidacao", "pagar", "pago"])]
+    if df.empty or "pago" not in set(df.grupo):
+        return {}
+    codigos = df.fonte.map(codigo_msc).str[:4].map(MAPA_ESTIMADO).fillna("Sem mapa")
+    saida = {}
+    tem_credito = "disponivel" in set(df.grupo)
+    for codigo, bloco in df.groupby(codigos):
+        v = {k: Decimal(int(x))/100 for k, x in bloco.groupby("grupo").centavos.sum().items()}
+        pago = v.get("pago", Decimal(0))
+        liq = pago + v.get("pagar", 0)
+        emp = liq + v.get("liquidar", 0) + v.get("em_liquidacao", 0)
+        dot = emp + v.get("disponivel", 0) + v.get("indisponivel", 0) if tem_credito else None
+        chave = "Est. " + codigo if codigo != "Sem mapa" else codigo
+        saida[chave] = [dot, emp, liq, pago]
+    return saida
+
+
+def recortar(df, p, escopo, tesouro):
+    df = por_orgao(df, p, escopo)
     filtro = p.get("filtro_fonte")
     if filtro or tesouro:
         codigos = df.fonte.map(codigo_msc)
@@ -168,7 +203,7 @@ def recortar(df, p, escopo, tesouro):
                 return {}  # uma fonte agregada não comprova seu detalhamento
             df = df.loc[codigos.str.startswith(alvo)]
         else:
-            df = df.loc[codigos.str[:4].isin(GRUPO_STN)]
+            df = df.loc[codigos.str[:4].map(MAPA_ESTIMADO).isin(["01", "91"])]
     v = {k: Decimal(int(x))/100 for k, x in df.groupby("grupo").centavos.sum().items()}
     saida = {k: v[k] for k in ("disp", "rp") if k in v}
     if "pago" in v:
@@ -288,6 +323,10 @@ def completar(p, escopo, fonte, dados, manual, foto):
         # Todos os componentes da posição anterior vêm da mesma fotografia.
         dados.clear()
         notas.append("Liquidez na data da MSC. Sem projeção para o corte solicitado.")
+    elif fonte and dados.get("rec") is not None and all(
+            v is None or (k == "inc" and v == 0) for k, v in dados.items() if k != "rec") and manual.get("rec") is None:
+        # A receita projetada local, sozinha, não permite projetar o recorte estimado.
+        dados.pop("rec")
     elif fonte and any(v is not None for k, v in dados.items() if k != "inc" or v != 0):
         # Um recorte local precisa de vínculo comprovado, nunca de um rateio STN.
         return notas + ["01 e 91 locais preservadas sem conversão automática para STN."], False
@@ -301,7 +340,8 @@ def completar(p, escopo, fonte, dados, manual, foto):
     if not anterior:
         notas.append(f"MSC {mes:02d}/{p['ano']} · Caixa 1.1.1 e execução da classe 6.")
     if fonte:
-        notas.append("STN 1500, 2500, 1501 e 2501. Sem equivalência automática com 01 + 91.")
+        notas.append(ALERTA)
+        notas.append("Tesouro estimado pela MSC (1500, 2500, 1501, 2501, 1750 e 1751). Confirmar 01 e 91 no Audesp.")
     if (dados.get("disp") is None or
             (dados.get("rp") is None and (dados.get("proc") is None or dados.get("nproc") is None))):
         notas.append(ALERTA)

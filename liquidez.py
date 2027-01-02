@@ -271,7 +271,7 @@ def montar(p,paginas,entradas):
         if foto and foto[1] and foto[1]!=p["fim"]:
             resultado["integral"]=resultado["ritmo"]=None
         if len(entradas)>1:
-            prefixo=("STN" if nacional else "Tesouro 01 + 91") if fonte else "Todas as fontes"
+            prefixo=("Tesouro estimado" if nacional else "Tesouro 01 + 91") if fonte else "Todas as fontes"
             resultado["avisos"]=[prefixo+" — "+a if a.startswith("Faltam") else a for a in resultado["avisos"]]
         if anterior:
             resultado["avisos"].insert(0,"Complemento do PDF anterior da Prefeitura. Confira os saldos.")
@@ -283,9 +283,9 @@ def montar(p,paginas,entradas):
     quadros=resumir(*saida,entradas[0][0],p["fim"])
     if nacional:
         titulo,campos,linhas_base,_=quadros[0]
-        quadros[0]=(titulo,campos,linhas_base,"A coluna STN já integra o total.")
+        quadros[0]=(titulo,campos,linhas_base,"O Tesouro estimado pela STN já integra o total.")
         for _,campos,_,_ in quadros:
-            campos[2]="STN 1500/2500/1501/2501"
+            campos[2]="Tesouro estimado (01 + 91)"
     return quadros
 
 

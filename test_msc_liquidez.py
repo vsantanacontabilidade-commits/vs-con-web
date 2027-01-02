@@ -220,3 +220,44 @@ class LiquidezMSC(unittest.TestCase):
         d = m.recortar(df,P,"Consolidado",True)
         self.assertNotIn("rp", d)
         self.assertIsNone(l.calcular(10,d)["atual"])
+
+    def test_fr_alternativa_e_conflitos(self):
+        from fontes_recurso import fonte_msc, normalizar
+        self.assertEqual(fonte_msc(dict(Tipo3="FR",IC3="1.500.0000")), "15000000")
+        self.assertEqual(fonte_msc(dict(FR=1500.0)), "1500")
+        self.assertEqual(fonte_msc(dict(fonte_recursos="1500",fr="2500")), "")
+        self.assertEqual(fonte_msc(dict(fonte="091")), "")
+        df = pd.DataFrame({"FR":["091","101","1"]})
+        normalizar(df)
+        self.assertEqual(list(df.ds_fonte_recurso_codigo),["91","","01"])
+
+    def test_despesa_gerencial_sem_duplicacao(self):
+        import roteiro_vs as rv
+        df = base()
+        df = pd.concat([df, df.assign(fonte="1750"), df.assign(fonte="1799"),
+                        df.assign(poder="20231")], ignore_index=True)
+        p = dict(P, orgao="Prefeitura Municipal de Araçoiaba da Serra")
+        with patch.object(m,"carregar",return_value=(df,10,"")):
+            grupos = m.despesas_estimadas(p)
+            self.assertEqual(grupos["Est. 01"],[None,134,100,80])
+            self.assertEqual(grupos["Sem mapa"],[None,67,50,40])
+            self.assertEqual(m.recortar(df,p,"Prefeitura",True)["emp"],134)
+            with patch.object(rv.an,"por_grupo",return_value=([],[])):
+                q = rv.fonte(p,{})
+                self.assertIn(m.ALERTA,q[3])
+                self.assertEqual(q[2][-1][2:],["201,00","150,00","120,00"])
+            self.assertEqual(rv.fonte(p,{"01":[10,9,8,7]})[2][0][0],"01")
+            self.assertEqual(m.despesas_estimadas(dict(p,fim=11)), {})
+
+    def test_tesouro_estimado_nao_mistura_receita_local(self):
+        p = dict(P, mun_nome="Araçoiaba da Serra")
+        d = dict(inc=0,rec=15)
+        with patch.object(m,"conferir_fontes",return_value=[]):
+            notas, est = m.completar(p,"Prefeitura",True,d,{},(base(),10,""))
+            self.assertTrue(est)
+            self.assertNotIn("rec",d)
+            self.assertIn(m.ALERTA,notas)
+            manual = dict(rec=15)
+            _, est = m.completar(p,"Prefeitura",True,manual,manual.copy(),(base(),10,""))
+            self.assertFalse(est)
+            self.assertEqual(manual,dict(rec=15))

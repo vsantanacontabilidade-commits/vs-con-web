@@ -16,6 +16,9 @@ ALIAS = {
         "cdfonterecurso",
         "codigofonterecurso",
         "cdfr",
+        "fr",
+        "codigofonte",
+        "fonte",
     ],
     "fonte_stn": [
         "fontestn",
@@ -31,7 +34,6 @@ ALIAS = {
 }
 
 
-GRUPO_STN = ("1500", "2500", "1501", "2501")
 
 
 def codigo_msc(valor, ano_fonte=None):
@@ -115,3 +117,32 @@ def validar(fr, stn):
             raise ValueError("Informe o código local da fonte com dois dígitos.")
         valores.append(cod)
     return tuple(valores)
+
+
+# Agrupamento gerencial solicitado pela VS. Não substitui o código local do Audesp.
+MAPA_ESTIMADO = {
+    "1500": "01", "2500": "91", "1501": "01", "2501": "91",
+    "1540": "02", "1541": "02", "1542": "02", "1543": "02",
+    "1550": "05", "1600": "05", "1621": "02", "1660": "05",
+    "1700": "05", "1701": "02", "1750": "01", "1751": "01",
+    "1800": "04", "1801": "04",
+}
+
+
+def fonte_msc(registro):
+    """O campo FR da MSC é nacional. Não completar dígitos por suposição."""
+    r = {str(k).lower(): v for k, v in registro.items()}
+    candidatos = [r.get(k) for k in ("fonte_recursos", "fonte_recurso", "fr",
+                                       "codigo_fonte", "fonte", "recurso")]
+    candidatos.extend(r.get(f"ic{i}") for i in range(1, 7)
+                      if str(r.get(f"tipo{i}")).strip().upper() == "FR")
+    codigos = set()
+    for bruto in candidatos:
+        if bruto is None or not str(bruto).strip():
+            continue
+        texto = re.sub(r"^([0-9]{3,4}|[0-9]{7,8})[.]0$", r"\1", str(bruto).strip())
+        codigos.add(codigo_msc(texto, r.get("ano_fonte_recursos")))
+    if not codigos or "" in codigos or len({v[:4] for v in codigos}) != 1:
+        return ""
+    detalhes = {v for v in codigos if len(v) == 8}
+    return max(codigos, key=len) if len(detalhes) <= 1 else ""
