@@ -229,6 +229,32 @@ def aplicar(p,paginas):
                 piso=Decimal(r[3].split()[-1].rstrip("%").replace(",","."))
                 r[5]="Atende no período" if v>=piso else "Abaixo do mínimo"
                 usados.append(r[0]+" "+pct)
+            if pendentes:
+                from aplicacoes_msc import estimativas
+                from resumo_vs import fmt, valor
+                valores=estimativas(p)
+                estimados=[]
+                for r in novas:
+                    if r[0] not in pendentes or r[2]!="—" or r[4]!="—":
+                        continue
+                    base,uso=valores.get(r[0],(None,None))
+                    if r[1]=="—" and base and base>0:
+                        r[1]=fmt(base)
+                        estimados.append(r[0])
+                    if uso is None:
+                        continue
+                    den=valor(r[1])
+                    r[2]=fmt(uso)
+                    if den and den>0 and r[0]!=ENSINO:
+                        r[4]=fmt(uso*100/den)+"%"
+                    r[5]="Estimativa MSC"
+                    if r[0] not in estimados:
+                        estimados.append(r[0])
+                if estimados:
+                    etapa="empenhos" if p["fim"]==12 else "liquidações"
+                    nota+=" Estimativa MSC por "+etapa+" do exercício, sem certificação dos pisos. Bases faltantes do Fundeb estimadas por ingressos e rendimentos."
+                    if ENSINO in estimados:
+                        nota+=" MDE parcial, apenas CO 1001."
             if usados:
                 nota+=" TCE-SP - "+", ".join(usados)+"."
             if referencias:

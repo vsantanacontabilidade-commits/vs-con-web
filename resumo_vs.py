@@ -324,7 +324,7 @@ def organizar(blocos,ano,mes,chave):
         nome,est=r[0],r[5]
         if nome in inconsistentes:
             conferir.append(nome+" — percentual incompatível com a base e o valor computado. Recalcular antes de validar.")
-        elif est=="Análise prejudicada":
+        elif est in ("Análise prejudicada","Estimativa MSC"):
             faltas.append(nome.split(" •")[0])
         elif "Diverg" in est or valor(r[4]) is None:
             if nome.startswith(("Ensino","Saúde","Fundeb","ETI","Pessoal","Dívida")) or "Diverg" in est:

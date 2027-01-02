@@ -32,6 +32,8 @@ def pct(x):
 def calcular(row, base, uso, confirmar=False):
     nome, b, u, ref, indice, status = row
     if confirmar:
+        if status=="Estimativa MSC":
+            raise ValueError("Informe os valores conferidos antes de validar a estimativa MSC.")
         if indice == "—":
             raise ValueError(
                 "Informe a base e o valor computado para apurar o percentual."
@@ -182,7 +184,7 @@ def preparar(p, paginas):
                 ):
                     nota += " Apurar recondução e prazos do art. 23 da LRF."
                 for r in novas:
-                    if r[0] == "Saúde • ASPS" and "—" not in r[1:3]:
+                    if r[0] == "Saúde • ASPS" and r[5]!="Estimativa MSC" and "—" not in r[1:3]:
                         saldo = quantia(r[2]) - quantia(r[1]) * Decimal("0.15")
                         nota += (
                             " Saúde • diferença para o piso de 15% de R$ "

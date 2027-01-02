@@ -120,6 +120,7 @@ def quadro(p,quadros):
     atuais={}
     pisos={}
     bloqueados=set()
+    indicativos=set()
     if fiscal:
         limites={r[0]:r for t,c,rs,n in quadros if t.startswith("Limites e aplicações") for r in rs if len(r)==6}
         for k,n in NOMES.items():
@@ -128,6 +129,10 @@ def quadro(p,quadros):
             r=limites.get(n)
             if r and "diverg" in r[5].lower():
                 bloqueados.add(k)
+            if r and r[5]=="Estimativa MSC":
+                indicativos.add(k)
+                if k=="Ensino":
+                    bloqueados.add(k)
             atuais[k]=(valor(r[1]),valor(r[2])) if r else (None,None)
             pisos[k]=D({"Saúde":15,"Ensino":25,"Fundeb 70%":70,"Fundeb 90%":90,"ETI":4 if ano==2026 else 8}[k])
     else:
@@ -219,6 +224,8 @@ def quadro(p,quadros):
             row=linha(k,pisos.get(k),base,uso,receita,gasto,dot)
             if (k in estimadas or any(v.startswith(k+" (") for v in lineares)) and row[-1]=="Piso projetado":
                 row[-1]="Estimativa"
+            if k in indicativos and row[-1] in ("Piso projetado","Risco","Estimativa"):
+                row[-1]="Estimativa MSC"
             if k in bloqueados:
                 row=[k,"—","—","—","—","—","Conciliar bases"]
             if fiscal:

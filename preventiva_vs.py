@@ -192,6 +192,9 @@ def diagnostico(p,qs,tc=None,itens=()):
                     continue
             if not pessoal and not nome.startswith(("Saúde","Ensino","Fundeb","ETI")):
                 continue
+            if sit=="Estimativa MSC":
+                registrar(nome,"Estimativa MSC","Conciliar com o demonstrativo antes de avaliar o piso.")
+                continue
             b,u=valor(base),valor(usado)
             taxa=re.search(r"(\d+(?:,\d+)?)\s*%",ref)
             if not taxa or b is None or b<=0 or u is None or u<0 or any(z in sit.lower() for z in ("prejudicada","diverg","sem apuração")):
