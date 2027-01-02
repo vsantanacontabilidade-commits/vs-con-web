@@ -707,7 +707,9 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
     if inicio != mes:
         periodo += " a " + meses[mes-1]
     periodo += f" de {ano}"
-    identificacao = [("Município", f"{nome} - SP"), ("Período analisado", periodo), ("Moeda", "Real (R$)")]
+    uf = (recorte or {}).get("uf","SP")
+    stn = (recorte or {}).get("exclusivo_stn")
+    identificacao = [("Município", f"{nome} - {uf}"), ("Período analisado", periodo), ("Moeda", "Real (R$)")]
     if recorte:
         fonte = " ".join(recorte.get("filtro_fonte") or ("Todas as fontes",))
         identificacao.append(("Abrangência", (recorte.get("orgao") or "Consolidado") + " - " + fonte))
@@ -831,7 +833,13 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
             texto(31, y, titulo_exibicao(titulo), 13, verde, True, largura=w - 62)
             y -= 7
             larguras = [1] * len(cols)
-            if cols[-2:] == ["Avaliação", "Situação"]:
+            if stn and len(cols)==10:
+                larguras=[.55,1.25,1.12,1.08,1.08]*2
+            elif stn and cols[0]=="Tema":
+                larguras=[1,3.4]
+            elif stn and cols[-1]=="Critério":
+                larguras=[1.5,1,2.1]
+            elif cols[-2:] == ["Avaliação", "Situação"]:
                 larguras = [1.55, 1.1, 1.1, 0.86, 0.7, 1.18, 1.25]
             elif titulo.startswith("Impostos e transferências"):
                 larguras = [1.28]+[1]*(len(cols)-1)
@@ -914,7 +922,7 @@ def pdf(nome, ano, b, paginas, *, recorte=None, secoes=None):
         texto(
             31,
             18,
-            "VS Con • Acompanhamento gerencial | TCE-SP, Siconfi e dados complementares quando informados.",
+            "VS Con • Acompanhamento gerencial | Dados financeiros do Siconfi / STN" if stn else "VS Con • Acompanhamento gerencial | TCE-SP, Siconfi e dados complementares quando informados.",
             9,
             "#405970",
         )
