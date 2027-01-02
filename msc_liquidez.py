@@ -13,9 +13,10 @@ import fiscal
 import tcesp
 
 LOG = logging.getLogger(__name__)
-TIPO = "msc_liquidez_v1"
+TIPO = "msc_liquidez_v2"
 ALERTA = "DADO PARCIAL / PENDÊNCIA DE FONTE EXTERNA · Potencial Cliente — verificar."
 GRUPOS = {
+    "62211": "disponivel", "62212": "indisponivel",
     "111": "disp", "6221301": "liquidar", "6221302": "em_liquidacao",
     "6221303": "pagar", "6221304": "pago",
     "6311": "rp", "6312": "rp", "6313": "rp", "6321": "rp",
@@ -71,7 +72,7 @@ def obter(ibge, ano, mes):
     if not linhas:
         return pd.DataFrame()
     despesas = list(buscar(ibge, ano, mes, 6))
-    if not any(r[2] not in ("disp", "rp") for r in despesas):
+    if not any(r[2] in ("liquidar", "em_liquidacao", "pagar", "pago") for r in despesas):
         return pd.DataFrame()
     df = pd.DataFrame(linhas + despesas, columns=["poder", "fonte", "grupo", "centavos"])
     return (df.groupby(["poder", "fonte", "grupo"], as_index=False).centavos.sum()
@@ -123,9 +124,29 @@ def carregar(p):
     return resultado
 
 
+def prefeitura(p):
+    """PO 10131. Só a Prefeitura da cidade selecionada ou a opção de caixa municipal."""
+    import unicodedata
+    cidade = db.CIDADES.get(str(p.get("ibge")))
+    if not cidade:
+        return False
+    nome = cidade[0]
+    if not p.get("orgao"):
+        return p.get("mun_nome") == nome
+    def chave(texto):
+        texto = unicodedata.normalize("NFKD", texto.upper()).encode("ascii", "ignore").decode()
+        return re.sub("[^A-Z0-9]", "", texto)
+    return chave(p["orgao"]) in {
+        prefixo + chave(nome) for prefixo in
+        ("PREFEITURAMUNICIPALDE", "PREFEITURAMUNICIPAL", "PREFEITURADE", "PMDE", "PM")
+    }
+
+
 def recortar(df, p, escopo, tesouro):
     if escopo == "Câmara":
         df = df.loc[df.poder == "20231"]
+    elif escopo == "Prefeitura" and prefeitura(p):
+        df = df.loc[df.poder == "10131"]
     elif escopo != "Consolidado" or p.get("orgao"):
         return {}
     filtro = p.get("filtro_fonte")
@@ -147,6 +168,8 @@ def recortar(df, p, escopo, tesouro):
         liq = pago + v.get("pagar", 0)
         emp = liq + v.get("liquidar", 0) + v.get("em_liquidacao", 0)
         saida.update(emp=emp, liq=liq, pago=pago)
+        if escopo == "Prefeitura" and "disponivel" in v:
+            saida["dot"] = v["disponivel"] + v.get("indisponivel", 0) + emp
     return saida
 
 
@@ -157,7 +180,8 @@ def aplicavel(p, escopo):
     if p.get("filtro_fonte") and p["filtro_fonte"][0] != "Fonte STN":
         return False
     orgao = p.get("orgao")
-    return ((escopo == "Consolidado" and not orgao) or
+    return ((escopo == "Prefeitura" and prefeitura(p)) or
+            (escopo == "Consolidado" and not orgao) or
             (escopo == "Câmara" and orgao and tcesp.categoria(orgao) == "Câmara"))
 
 
@@ -170,15 +194,38 @@ def completar(p, escopo, fonte, dados, manual, foto):
     saldos = recortar(df, p, escopo, fonte)
     if not saldos:
         return notas + [ALERTA], False
+    if escopo == "Prefeitura" and not fonte and mes == p["fim"]:
+        if any(dados.get(k) is not None and k in saldos and
+               Decimal(str(dados[k])).quantize(Decimal("0.01")) != saldos[k]
+               for k in ("emp", "liq", "pago")):
+            return notas + [ALERTA, "Execução do órgão diverge do PO 10131. MSC não combinada."], False
+        notas.append("Prefeitura, PO 10131. Dotação da MSC pelos créditos 6.2.2.1, quando ausente.")
+        rreo = p.get("df_rreo")
+        if not p.get("filtro_fonte") and mes % 2 == 0 and rreo is not None and not rreo.empty:
+            try:
+                a = fiscal.anexo(rreo, 1)
+                a = a.loc[a.cod_ibge.astype(str).eq(str(p["ibge"])) & a.exercicio.eq(p["ano"])
+                          & a.periodo.eq(mes // 2) & a.periodicidade.eq("B")]
+                total = fiscal.cel(a, "TotalDespesas", "DOTAÇÃO ATUALIZADA.*")
+                if total is not None and "dot" in saldos:
+                    grupos = ["disponivel", "indisponivel", "liquidar", "em_liquidacao", "pagar", "pago"]
+                    municipal = Decimal(int(df.loc[df.grupo.isin(grupos), "centavos"].sum())) / 100
+                    dif = abs(municipal - Decimal(str(total)))
+                    if dif >= Decimal("0.01"):
+                        brl = f"{dif:,.2f}".translate(str.maketrans(".,", ",."))
+                        notas.append(f"Dotação municipal MSC e RREO divergente em R$ {brl}. Conferir a projeção.")
+            except Exception:
+                LOG.exception("Conferência RREO IBGE=%s ano=%s mês=%s", p["ibge"], p["ano"], mes)
+                notas.append(ALERTA)
     anterior = mes != p["fim"]
     if anterior:
         notas.append(f"{ALERTA} Última MSC conjunta em {mes:02d}/{p['ano']}.")
-        if any(v is not None for v in manual.values()):
+        if any(v is not None for k, v in manual.items() if k != "inc" or v != 0):
             return notas, False
         # Todos os componentes da posição anterior vêm da mesma fotografia.
         dados.clear()
         notas.append("Liquidez na data da MSC. Sem projeção para o corte solicitado.")
-    elif fonte and any(v is not None for v in dados.values()):
+    elif fonte and any(v is not None for k, v in dados.items() if k != "inc" or v != 0):
         # Um recorte local precisa de vínculo comprovado, nunca de um rateio STN.
         return notas + ["01 e 91 locais preservadas sem conversão automática para STN."], False
     if dados.get("rp") is not None and "rp" in saldos and Decimal(str(dados["rp"])) != saldos["rp"]:
@@ -218,3 +265,11 @@ def saldo_anexo7(p):
     except Exception:
         LOG.exception("Anexo 7 incompatível IBGE=%s ano=%s mês=%s", p.get("ibge"), p["ano"], p["fim"])
     return None
+
+
+def referencia_camara(df):
+    """Créditos exclusivamente do Legislativo, para conferir o ritmo de repasses."""
+    tabela = df.loc[(df.poder == "20231") & df.grupo.isin(
+        ["disponivel", "indisponivel", "liquidar", "em_liquidacao", "pagar", "pago"])]
+    if "pago" in set(tabela.grupo) and "disponivel" in set(tabela.grupo):
+        return Decimal(int(tabela.centavos.sum())) / 100

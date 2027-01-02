@@ -108,3 +108,49 @@ class LiquidezMSC(unittest.TestCase):
         self.assertEqual([x["Situação"] for x in conferir_quadros(p, q)],
                          ["ALERTA", "DADO_INDISPONIVEL"])
         self.assertEqual(conferir_quadros(P, q), [])
+
+    def test_prefeitura_isolada(self):
+        p = dict(P, mun_nome="Araçoiaba da Serra", orgao="PREFEITURA MUNICIPAL DE ARACOIABA DA SERRA")
+        df = base()
+        tabela = pd.concat([df, df.assign(poder="20231"), df.assign(poder="99999")])
+        self.assertEqual(m.recortar(tabela, p, "Prefeitura", False)["disp"], 100)
+        self.assertTrue(m.aplicavel(p, "Prefeitura"))
+        self.assertFalse(m.aplicavel(dict(p, orgao="Prefeitura Municipal de Capela do Alto"), "Prefeitura"))
+        self.assertFalse(m.aplicavel(dict(p, orgao="Instituto Municipal"), "Prefeitura"))
+        self.assertFalse(m.aplicavel(dict(p, filtro_fonte=("Fonte de recurso", "01")), "Prefeitura"))
+        with patch.object(m, "carregar", return_value=(tabela, 10, "")):
+            q = l.montar(p, [], [("Prefeitura", "", {"inc": 0})])
+            self.assertEqual(q[1][2][-1][1], "65,00")
+            q = l.montar(p, [], [("Prefeitura", "", {"emp": 345})])
+            self.assertEqual(q[1][2][0][1], "—")
+
+    def test_prefeitura_outubro(self):
+        p = dict(P, mun_nome="Araçoiaba da Serra")
+        vals = dict(disp=4766362333, rp=607416864, liquidar=3273393942,
+                    em_liquidacao=36517747, pagar=410842547, pago=18689209195,
+                    disponivel=6572975878, indisponivel=1057822432)
+        rows = [("10131", k, v) for k, v in vals.items()]
+        rows += [("20231","disp",80730865), ("20231","pago",200000000),
+                 ("20231","disponivel",230200000)]
+        df = pd.DataFrame(rows,columns=["poder","grupo","centavos"]).assign(fonte="1500")
+        pagos = [[f"{i:02d}/2026","","","","358.500,00","MSC"] for i in range(1,11)]
+        pagos.append(["Acumulado","","","","3.585.000,00","—"])
+        paginas = [[("Duodécimos • Câmara Municipal", [], pagos, "")]]
+        with patch.object(m, "carregar", return_value=(df,10,"")):
+            q = l.montar(p,paginas,[("Prefeitura","",dict(inc=0,rec=D("47428653.51")))])
+            self.assertEqual(q[0][2][0][1],"300.407.617,41")
+            self.assertEqual(q[1][2][-1][1],"4.381.912,33")
+            self.assertEqual(q[2][2][2][1],"717.000,00")
+            self.assertEqual(q[2][2][-1][1],"6.273.638,98")
+
+    def test_conferencia_dotacao_municipal(self):
+        p = dict(P, mun_nome="Araçoiaba da Serra", df_rreo=pd.DataFrame([dict(
+            cod_ibge=3502903, exercicio=2026, periodo=5, periodicidade="B",
+            anexo="RREO-Anexo 01", cod_conta="TotalDespesas",
+            coluna="DOTAÇÃO ATUALIZADA (e)", valor=304209617.41)]))
+        df = pd.DataFrame([("10131","disponivel",7630798310), ("10131","pago",22409963431),
+                           ("20231","disponivel",430200000)], columns=["poder","grupo","centavos"])
+        dados = {}
+        notas, _ = m.completar(p, "Prefeitura", False, dados, {}, (df,10,""))
+        self.assertIn("500.000,00", " ".join(notas))
+        self.assertEqual(dados["dot"], D("300407617.41"))
