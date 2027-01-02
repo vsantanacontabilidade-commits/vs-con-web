@@ -1552,7 +1552,7 @@ def main():
         )
         st.text(user["nome"])
         if admin:
-            st.caption(f"{len(MUNICIPIOS)} municípios disponíveis")
+            st.caption("Gerencial nacional • Siconfi / STN")
         area = st.radio(
             "Navegação",
             [
@@ -1586,12 +1586,12 @@ def main():
     origem_col, formato_col = filtros.columns([1.45, 1])
     escolha = origem_col.selectbox(
         "Como obter os dados",
-        ["TCE-SP e Siconfi", "Transparência SP", "XML AUDESP",
+        ["Siconfi / STN", "Transparência SP", "XML AUDESP",
          "CSV, Excel, JSON ou ZIP", "Digitar saldos"],
         key="via_consulta_vs",
     )
-    if escolha in ("TCE-SP e Siconfi", "Transparência SP"):
-        origem = "Consultas oficiais" if escolha == "TCE-SP e Siconfi" else escolha
+    if escolha in ("Siconfi / STN", "Transparência SP"):
+        origem = "Consultas oficiais" if escolha == "Siconfi / STN" else escolha
         metodo = None
     else:
         origem, metodo = "Importar ou digitar dados", escolha
@@ -1606,15 +1606,27 @@ def main():
         a, b, orgao_col = filtros.columns([2, 1, 1.6])
         if arquivos:
             formato_col = filtros
-    if admin:
-        nome = a.selectbox("Município", list(MUNICIPIOS), index=list(MUNICIPIOS).index("Araçoiaba da Serra"), help="Digite o nome do município. O TCE-SP abrange 644 municípios, exceto a capital.")
+    nacional = origem == "Consultas oficiais"
+    if admin and nacional:
+        from ingestao_stn import cadastro, UFS
+        entes = cadastro()
+        if not entes:
+            st.warning("Cadastro do Siconfi indisponível. Usando apenas os nomes e códigos do cadastro paulista.")
+            entes = {v["ibge"]: n for n,v in MUNICIPIOS.items()}
+        codigos = sorted(entes,key=lambda cod:(entes[cod],cod))
+        ibge = a.selectbox("Município",codigos,index=codigos.index("3502903") if "3502903" in entes else 0,
+                           format_func=lambda cod:f"{entes[cod]} / {UFS[cod[:2]]}",key="municipio_stn")
+        nome=entes[ibge]
+    elif admin:
+        nome = a.selectbox("Município", list(MUNICIPIOS), index=list(MUNICIPIOS).index("Araçoiaba da Serra"))
+        ibge = MUNICIPIOS[nome]["ibge"]
     else:
         nome = user["municipio_nome"]
         a.text_input("Município", nome, disabled=True)
         if MUNICIPIOS.get(nome, {}).get("ibge") != user["municipio_ibge"]:
             st.error("Vínculo municipal inválido.")
             return
-    ibge = MUNICIPIOS[nome]["ibge"]
+        ibge = MUNICIPIOS[nome]["ibge"]
     if origem == "Transparência SP":
         comunidade(nome, ibge)
         return
@@ -1712,12 +1724,20 @@ def main():
         key="ambito_exec",
     )
     ss.grupo_ativo = grupo
-    modo = formato_col.radio(
-        "Formato do relatório",
-        ["Gerencial", "Relatórios detalhados"] + ([] if arquivos else ["PDF auditado anual"]),
-        horizontal=True,
-        key="visao_oficial",
-    )
+    if nacional:
+        import gerencial_stn
+        local = next((n for n,v in MUNICIPIOS.items() if v["ibge"]==ibge),None)
+        modos = ["Gerencial"]
+        if local:
+            modos.extend(["Relatórios detalhados","PDF auditado anual"])
+        modo = formato_col.radio("Formato do relatório",modos,horizontal=True,key="visao_stn")
+        if modo=="Gerencial":
+            gerencial_stn.tela(nome,ibge,ano,grupo,filtros)
+            return
+        nome=local
+    else:
+        modo = formato_col.radio("Formato do relatório",["Gerencial","Relatórios detalhados"],
+                                 horizontal=True,key="visao_oficial")
     if modo == "PDF auditado anual":
         pdf_auditado_anual(nome, ibge, ano, grupo)
         return
@@ -1736,26 +1756,6 @@ def main():
                 "Por código da fonte de recurso" if x == "Fonte de recurso" else x
             ),
         )
-        if grupo == "Consolidado" and criterio == "Todas as fontes" and not arquivos:
-            # Manter o seletor junto à tela mesmo em sessões com módulos antigos.
-            hoje = datetime.now()
-            padrao = 12 if ano < hoje.year else max(1, hoje.month - 1)
-            anterior = ss.get("ate_mes")
-            if ss.get("ano_corte") == ano and isinstance(anterior, int) and 1 <= anterior <= 12:
-                padrao = anterior
-            meses = ("Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
-                     "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro")
-            corte_mensal = periodo_col.selectbox(
-                "Acumulado até", list(range(1, 13)), index=padrao - 1,
-                format_func=lambda m: meses[m - 1], key=f"ger_mes_{ano}"
-            )
-            if corte_mensal % 2 == 0:
-                gerencial.tela(nome, ibge, ano, MUNICIPIOS[nome]["slug"], periodo_col, buscar_col, corte_mensal, resumo_orgao)
-                return
-            if corte_mensal == 1:
-                st.caption("Janeiro ainda não tem bimestre encerrado. A execução usa os movimentos do mês.")
-            else:
-                st.caption(f"Execução até {corte_mensal:02d}/{ano}. Referência bimestral até {corte_mensal-1:02d}/{ano}, quando disponível.")
         if criterio != "Todas as fontes":
             st.caption(
                 "Escolha o código entre as fontes identificadas após a consulta ou importação."

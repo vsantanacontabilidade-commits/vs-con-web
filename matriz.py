@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+import logging
 import time
 import requests
 import streamlit as st
@@ -27,7 +28,13 @@ FUNCOES[99] = "Reserva de contingência"
 
 def extrair(itens, ibge, ano, mes, classe):
     linhas = []
+    vistos = set()
     for r in itens:
+        entrada = r.get("entrada_msc")
+        if entrada is not None:
+            if entrada in vistos:
+                raise ValueError("Identificador repetido na MSC")
+            vistos.add(entrada)
         if (
             str(r["cod_ibge"]),
             r["exercicio"],
@@ -82,6 +89,10 @@ def extrair(itens, ibge, ano, mes, classe):
                 fun,
                 sub,
                 natureza,
+                str(r.get("complemento_fonte") or "").strip(),
+                ("receita" if conta.startswith(("6212","6213")) else
+                 "liquidacao" if conta.startswith(("6221303","6221304")) else
+                 "empenho" if conta.startswith(("6221301","6221302")) else "orcamento"),
                 v if classe == 5 else 0,
                 v if classe == 6 else 0,
                 exe,
@@ -91,7 +102,7 @@ def extrair(itens, ibge, ano, mes, classe):
         )
     if not linhas:
         return pd.DataFrame()
-    cols = ["grupo", *DIMS]
+    cols = ["grupo", *DIMS, "co", "etapa_msc"]
     df = (
         pd.DataFrame(linhas, columns=cols + COLS)
         .groupby(cols, as_index=False)[COLS]
@@ -115,7 +126,7 @@ def obter(ibge, ano, mes, classe):
             fiscal.API + "msc_orcamentaria", params=params, timeout=(6, 25)
         )
         r.raise_for_status()
-        d = r.json()
+        d = r.json(parse_float=Decimal)
         if int(d.get("offset", 0)) != len(itens):
             raise ValueError("Página repetida")
         itens.extend(d["items"])
@@ -127,21 +138,24 @@ def obter(ibge, ano, mes, classe):
     raise ValueError("MSC incompleta")
 
 
+def carregar_classe(ibge, ano, mes, classe, corte):
+    def carregar(forcar=False):
+        return db.consulta(ibge, ano, mes, "msc"+str(classe),
+                           lambda: obter(ibge,ano,mes,classe), forcar=forcar)
+    try:
+        df=carregar()
+        if (classe==6 and mes==corte and df is not None and not df.empty
+                and not {"co","etapa_msc"}.issubset(df)):
+            df=carregar(True)
+        return df
+    except Exception:
+        logging.getLogger(__name__).exception("MSC IBGE=%s ano=%s mês=%s classe=%s",ibge,ano,mes,classe)
+        return None
+
+
 def atualizar(ibge, ano, fim, meses):
     def ler(chave):
-        m, c = chave
-        try:
-            return db.consulta(
-                ibge, ano, m, "msc" + str(c), lambda: obter(ibge, ano, m, c)
-            )
-        except (
-            requests.RequestException,
-            ArithmeticError,
-            KeyError,
-            ValueError,
-            TypeError,
-        ):
-            return None
+        return carregar_classe(ibge,ano,*chave,fim)
 
     chaves = [(fim, 6), (fim, 5)] + [
         (m, 6) for m in sorted(set(meses), reverse=True) if 0 < m < fim

@@ -251,11 +251,18 @@ def por_grupo(p, k, etapas):
                 origem += " • eventos sem classificação excluídos"
     if not len(tab):
         return [], []
-    # Uma fonte nacional não determina o código local do AUDESP.
+    # Não substituir uma classificação local por estimativa nacional.
     local = fonte
     local = local.fillna("").astype(str).str.strip().str.zfill(2).where(
         local.fillna("").astype(str).str.strip().str.fullmatch(r"[0-9]{1,2}"), ""
     )
+    if local.eq("").all() and not p.get("filtro_fonte"):
+        stn = tab.get("Fonte STN") if tabela is not None else fr.codigos(tab, "fonte_stn")
+        if stn is not None:
+            grupos = stn.map(fr.codigo_msc).str[:4].map(fr.MAPA_ESTIMADO)
+            if grupos.notna().any():
+                local = ("Est. " + grupos).fillna("Sem mapa")
+                origem += " • agrupamento estimado pela STN, conferir no Audesp"
     tab["_fonte"] = local.replace("", "Sem fonte identificada")
     tab["_cat"] = (
         codigo.fillna("")

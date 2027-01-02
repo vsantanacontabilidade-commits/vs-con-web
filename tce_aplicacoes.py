@@ -187,7 +187,15 @@ def aplicar(p,paginas):
                 novas.append(r)
                 if r[0] not in PADROES:
                     continue
-                par=complemento(p,r[0])
+                try:
+                    par=complemento(p,r[0])
+                except Exception:
+                    import logging
+                    from msc_liquidez import ALERTA
+                    logging.getLogger(__name__).exception("Anexo IBGE=%s ano=%s mês=%s indicador=%s",p.get("ibge"),p["ano"],p["fim"],r[0])
+                    if ALERTA not in nota:
+                        nota += " " + ALERTA
+                    par=None
                 if par and "Diverg" not in r[5]:
                     from conferencia import numero
                     b,u=par
@@ -217,18 +225,46 @@ def aplicar(p,paginas):
                     r[5]="Divergência • conferir"
                     usados.append(r[0]+" "+pct+" no TCE-SP")
                     continue
-                if r[4]=="—":
-                    r[1:3]=["—","—"]
                 r[4]=pct
                 piso=Decimal(r[3].split()[-1].rstrip("%").replace(",","."))
                 r[5]="Atende no período" if v>=piso else "Abaixo do mínimo"
                 usados.append(r[0]+" "+pct)
+            if pendentes:
+                from aplicacoes_msc import estimativas
+                from resumo_vs import fmt, valor
+                valores=estimativas(p)
+                estimados=[]
+                for r in novas:
+                    if r[0] not in pendentes or r[2]!="—" or r[4]!="—":
+                        continue
+                    base,uso=valores.get(r[0],(None,None))
+                    if r[1]=="—" and base and base>0:
+                        r[1]=fmt(base)
+                        estimados.append(r[0])
+                    if uso is None:
+                        continue
+                    den=valor(r[1])
+                    r[2]=fmt(uso)
+                    if den and den>0 and r[0]!=ENSINO:
+                        r[4]=fmt(uso*100/den)+"%"
+                    r[5]="Estimativa MSC"
+                    if r[0] not in estimados:
+                        estimados.append(r[0])
+                if estimados:
+                    etapa="empenhos" if p["fim"]==12 else "liquidações"
+                    nota+=" Estimativa MSC por "+etapa+" do exercício, sem certificação dos pisos. Bases faltantes do Fundeb estimadas por ingressos e rendimentos."
+                    if ENSINO in estimados:
+                        nota+=" MDE parcial, apenas CO 1001."
             if usados:
                 nota+=" TCE-SP - "+", ".join(usados)+"."
             if referencias:
                 nota+=" Sem confirmação do TCE-SP, mantida a apuração por "+" e ".join(dict.fromkeys(referencias))+"."
             if pendentes:
-                nota+=" Análise prejudicada quando faltam dados de aplicação."
+                from msc_liquidez import ALERTA
+                import logging
+                logging.getLogger(__name__).warning("Aplicações pendentes IBGE=%s ano=%s mês=%s itens=%s",p.get("ibge"),p["ano"],p["fim"],pendentes)
+                if ALERTA not in nota:
+                    nota+=" "+ALERTA
             pg[i]=(titulo,cols,novas,nota)
             por_nome={r[0]:r for r in novas if r[0] in PADROES}
             for pagina in paginas:

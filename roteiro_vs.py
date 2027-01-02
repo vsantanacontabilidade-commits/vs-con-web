@@ -487,7 +487,7 @@ def fonte(p, doc):
     except Exception:
         msc.LOG.exception("Despesa local IBGE=%s ano=%s mês=%s", p.get("ibge"), ano, p.get("fim"))
         q = None
-    if not q or not q[2] or all(r[0] == "Sem fonte identificada" or r[0].startswith("Total") for r in q[2]):
+    if not q or not q[2] or all(r[0] in ("Sem fonte identificada", "Sem abertura", "—", "") or r[0].startswith("Total") for r in q[2]):
         try:
             grupos = msc.despesas_estimadas(p)
             if grupos:

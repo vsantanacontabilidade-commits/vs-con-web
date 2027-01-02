@@ -167,7 +167,7 @@ def avaliar(paginas, comparativo, periodo):
         for titulo, cols, linhas, nota in pagina:
             if titulo.startswith(("Limites e aplicações", "Pessoal do Legislativo")):
                 for nome, base, uso, ref, indice, status in linhas:
-                    if indice == "—" or status=="Análise prejudicada":
+                    if indice == "—" or status in ("Análise prejudicada","Estimativa MSC"):
                         lacunas.append(nome)
                     elif status.startswith("Divergência"):
                         alerta(
