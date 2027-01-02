@@ -7,6 +7,8 @@ import requests
 import streamlit as st
 
 import fiscal
+import fontes_recurso as fr
+import msc_liquidez as msc
 import resultados
 from conferencia import numero
 
@@ -116,14 +118,39 @@ def importados(p, tesouro=False):
         if p.get("orgao"):
             df = df[df["Órgão"] == p["orgao"]]
         if tesouro:
-            df = df[df["Fonte de recurso"].isin(["01"] if k == "rec" else ["01", "91"])]
+            df = df.loc[fr.filtro_tesouro(df)]
         if df.empty:
             continue
-        totais = [int(df[c].sum()) / 100 for c in orcamento.CAMPOS[k]]
+        totais = [int(df[c].sum()) / 100 if df[c].notna().all() else None for c in orcamento.CAMPOS[k]]
         if k == "rec":
             v[0], v[1] = totais[0], totais[3]
         else:
             v[3:7] = [totais[1], *totais[3:]]
+    return v
+
+
+def tesouro_msc(p):
+    v = [None] * 12
+    if p.get("filtro_fonte"):
+        return v
+    try:
+        import tcesp
+        escopo = tcesp.categoria(p["orgao"]) if p.get("orgao") else "Consolidado"
+        if not msc.aplicavel(p, escopo):
+            return v
+        df, mes, aviso = msc.carregar(p)
+        if df is None or mes != p["fim"]:
+            return v
+        msc.validar(df, str(p["ibge"]), p["ano"], mes)
+        saldos = msc.recortar(df,p,escopo,True)
+        for idx, chave in ((1,"arrecadada"),(3,"dot"),(4,"emp"),(5,"liq"),(6,"pago"),(8,"disp"),(9,"rp")):
+            if chave in saldos:
+                v[idx] = float(saldos[chave])
+        if aviso:
+            st.caption(aviso)
+    except Exception:
+        msc.LOG.exception("Cenários Tesouro IBGE=%s ano=%s mês=%s",p.get("ibge"),p.get("ano"),p.get("fim"))
+        st.caption(msc.ALERTA)
     return v
 
 
@@ -182,16 +209,25 @@ def preparar(p):
     chave = f"{p['ibge']}_{p['ano']}_{m}_{p.get('orgao', '')}"
     with st.expander("Projeções até 31/12 • premissas e cenários", expanded=False):
         st.caption(
-            "I e III usam a arrecadação dos meses restantes do ano anterior corrigida pela taxa indicada. O fator histórico corresponde aos novos empenhos do mesmo período divididos pelo saldo de dotação na data de corte. II e IV consideram a previsão anual e o empenho integral do saldo. Tesouro usa receita 01 e despesas 01 + 91. Valores ausentes permanecem em branco."
+            "I e III usam a arrecadação dos meses restantes do ano anterior corrigida pela taxa indicada. O fator histórico corresponde aos novos empenhos do mesmo período divididos pelo saldo de dotação na data de corte. II e IV consideram a previsão anual e o empenho integral do saldo. Tesouro usa 01 + 91 ou estimativa STN 1500, 2500, 1501 e 2501. Valores ausentes permanecem em branco."
         )
         valores = [oficiais(p), [None] * 12]
+        origem = "Saldos disponíveis e premissas informadas"
         if p.get("quadros") and st.checkbox(
             "Usar os saldos da planilha da Lei 4.320/64",
             value=bool(p.get("orgao")),
             key="base_" + chave,
         ):
-            valores = [importados(p), importados(p, True)]
-        origem = "Saldos disponíveis e premissas informadas"
+            try:
+                valores = [importados(p), importados(p, True)]
+            except Exception:
+                msc.LOG.exception("Planilha de cenários IBGE=%s",p["ibge"])
+                origem = msc.ALERTA
+                st.caption(origem)
+        else:
+            valores[1] = tesouro_msc(p)
+            if any(x is not None for x in valores[1]):
+                origem += " • Tesouro estimado pela MSC. " + msc.ALERTA
         taxa = 0.0
         if (not p.get("orgao") or p.get("perfil") == "Prefeitura") and not p.get(
             "filtro_fonte"
@@ -336,7 +372,7 @@ def relatorio(p, k):
             "IV • Tesouro",
         ],
     )
-    nota = f"{origem}. I e III • histórico com correção de {numero(taxa)}%. II e IV • previsão anual e uso integral do saldo. Tesouro • receita 01 e despesas 01 + 91. Traço indica premissa ausente."
+    nota = f"{origem}. I e III • histórico com correção de {numero(taxa)}%. II e IV • previsão anual e uso integral do saldo. Tesouro • 01 + 91 ou estimativa STN 1500, 2500, 1501 e 2501. Traço indica premissa ausente."
     for i, n in [(0, "Geral"), (2, "Tesouro")]:
         v = calculos[i][4]
         if v is not None and k != "pdes":

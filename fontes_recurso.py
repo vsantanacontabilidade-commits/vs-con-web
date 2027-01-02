@@ -1,9 +1,11 @@
-"""Identificação de fontes, sem conversão entre classificações."""
+"""Identificação de fontes e agrupamento gerencial do Tesouro."""
 
 import re
 import unicodedata
 
 import pandas as pd
+
+from normalizador_tesouro import FONTES_PROPRIAS_TESOURO, STN_PARA_LOCAL, normalizar_fonte_01_91
 
 CAMPOS = {"Fonte de recurso": "ds_fonte_recurso", "Fonte STN": "fonte_stn"}
 ALIAS = {
@@ -43,6 +45,8 @@ def codigo_msc(valor, ano_fonte=None):
         return ""
     digitos = re.sub(r"[. -]", "", texto)
     ano = str(ano_fonte).strip()
+    if len(digitos) in (5, 6, 7) and digitos.startswith(TESOURO_STN) and ano not in ("1","2","9"):
+        return digitos[:4]
     if len(digitos) in (3, 7) and ano in ("1", "2", "9"):
         digitos = ano + digitos
     if len(digitos) not in (4, 8) or digitos[0] not in "129":
@@ -66,6 +70,9 @@ def codigo(v, campo):
         return ""
     cod = m[1]
     if campo == "ds_fonte_recurso":
+        composto = re.sub(r"[. -]", "", valor)
+        if re.fullmatch(r"(?:01|91)[0-9]{2,}", composto) and not re.fullmatch(r"91[.]0+", valor):
+            return composto[:2]
         if cod in ("001", "091"):
             return cod[-2:]
         return cod.zfill(2) if re.fullmatch(r"\d{1,2}",cod) else ""
@@ -106,6 +113,8 @@ def rotulo(par):
 
 
 def validar(fr, stn):
+    if fr and not stn and not codigo(fr, "ds_fonte_recurso") and codigo_msc(fr):
+        fr, stn = "", fr
     valores = []
     for valor, campo in zip((fr, stn), CAMPOS.values()):
         if valor and not re.fullmatch(r"\d+(?:\.\d+)*", valor):
@@ -121,10 +130,10 @@ def validar(fr, stn):
 
 # Agrupamento gerencial solicitado pela VS. Não substitui o código local do Audesp.
 MAPA_ESTIMADO = {
-    "1500": "01", "2500": "91", "1501": "01", "2501": "91",
+    **STN_PARA_LOCAL,
     "1540": "02", "1541": "02", "1542": "02", "1543": "02",
     "1550": "05", "1600": "05", "1621": "02", "1660": "05",
-    "1700": "05", "1701": "02", "1750": "01", "1751": "01",
+    "1700": "05", "1701": "02",
     "1800": "04", "1801": "04",
 }
 
@@ -146,3 +155,19 @@ def fonte_msc(registro):
         return ""
     detalhes = {v for v in codigos if len(v) == 8}
     return max(codigos, key=len) if len(detalhes) <= 1 else ""
+
+
+# Recorte gerencial solicitado. O código local informado prevalece sobre o nacional.
+TESOURO_STN = tuple(STN_PARA_LOCAL)
+TESOURO_LOCAL = tuple(FONTES_PROPRIAS_TESOURO)
+
+
+def tesouro(valor):
+    return normalizar_fonte_01_91(valor) in TESOURO_LOCAL
+
+
+def filtro_tesouro(df, local="Fonte de recurso", stn="Fonte STN"):
+    vazio = pd.Series("", index=df.index, dtype=str)
+    bruto = df.get(local, vazio)
+    presente = bruto.notna() & bruto.astype(str).str.strip().ne("")
+    return bruto.map(tesouro).where(presente, df.get(stn, vazio).map(tesouro)).astype(bool)
