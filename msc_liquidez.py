@@ -10,13 +10,15 @@ import streamlit as st
 
 import base_fiscal as db
 import fiscal
+import fontes_recurso as fr
 from fontes_recurso import codigo_msc, fonte_msc, MAPA_ESTIMADO
 import tcesp
 
 LOG = logging.getLogger(__name__)
-TIPO = "msc_liquidez_v4"
+TIPO = "msc_liquidez_v5"
 ALERTA = "DADO PARCIAL / PENDÊNCIA DE FONTE EXTERNA · Potencial Cliente — verificar."
 GRUPOS = {
+    "6212": "arrecadada", "6213": "arrecadada",
     "62211": "disponivel", "62212": "indisponivel",
     "111": "disp", "6221301": "liquidar", "6221302": "em_liquidacao",
     "6221303": "pagar", "6221304": "pago",
@@ -197,15 +199,21 @@ def despesas_estimadas(p):
     return saida
 
 
-def recortar(df, p, escopo, tesouro, *, stn_500=False):
+def recortar(df, p, escopo, tesouro):
     df = por_orgao(df, p, escopo)
     filtro = p.get("filtro_fonte")
     if filtro or tesouro:
         codigos = df.fonte.map(codigo_msc)
-        if codigos.eq("").any():
-            LOG.warning("Fonte MSC inválida ou ausente IBGE=%s ano=%s órgão=%s",
-                        p.get("ibge"), p.get("ano"), escopo)
-            return {}
+        sem_fonte = codigos.eq("") & df.centavos.ne(0)
+        if sem_fonte.any():
+            # Uma lacuna da receita não invalida a abertura do caixa ou da despesa.
+            grupos = set(df.loc[sem_fonte, "grupo"])
+            LOG.warning("MSC sem fonte IBGE=%s ano=%s órgão=%s grupos=%s",
+                        p.get("ibge"), p.get("ano"), escopo, sorted(grupos))
+            if grupos != {"arrecadada"}:
+                return {}
+            df = df.loc[df.grupo!="arrecadada"]
+            codigos = df.fonte.map(codigo_msc)
         if filtro:
             campo, codigo = filtro
             alvo = codigo_msc(codigo)
@@ -216,18 +224,15 @@ def recortar(df, p, escopo, tesouro, *, stn_500=False):
             df = df.loc[codigos.str.startswith(alvo)]
         else:
             prefixos = codigos.str[:4]
-            if stn_500:
-                df = df.loc[prefixos.isin(("1500", "2500"))]
-            else:
-                df = df.loc[prefixos.map(MAPA_ESTIMADO).isin(["01", "91"])]
+            df = df.loc[prefixos.isin(fr.TESOURO_STN)]
     v = {k: Decimal(int(x))/100 for k, x in df.groupby("grupo").centavos.sum().items()}
-    saida = {k: v[k] for k in ("disp", "rp") if k in v}
+    saida = {k: v[k] for k in ("disp", "rp", "arrecadada") if k in v}
     if "pago" in v:
         pago = v["pago"]
         liq = pago + v.get("pagar", 0)
         emp = liq + v.get("liquidar", 0) + v.get("em_liquidacao", 0)
         saida.update(emp=emp, liq=liq, pago=pago)
-        if escopo == "Prefeitura" and "disponivel" in v:
+        if escopo in ("Prefeitura","Consolidado","Câmara") and "disponivel" in v:
             saida["dot"] = v["disponivel"] + v.get("indisponivel", 0) + emp
     return saida
 
@@ -320,7 +325,25 @@ def completar(p, escopo, fonte, dados, manual, foto):
             return notas + [ALERTA, "Base MSC incompatível com a consulta."], False
     if fonte and not p.get("filtro_fonte") and mes == p["fim"]:
         notas.extend(conferir_fontes(p))
-    saldos = recortar(df, p, escopo, fonte, stn_500=True)
+    saldos = recortar(df, p, escopo, fonte)
+    if (fonte and not saldos and not p.get("filtro_fonte") and mes>1
+            and not any(v is not None for k,v in manual.items() if k!="inc" or v!=0)):
+        # A presença de outras fontes no corte não comprova cobertura do Tesouro.
+        limite = mes-1
+        while limite>=1:
+            anterior, ref, alerta = carregar(dict(p,fim=limite))
+            if anterior is None or ref is None:
+                break
+            if not 1 <= ref <= limite:
+                break
+            limite = ref - 1
+            validar(anterior, str(p["ibge"]), p["ano"], ref)
+            candidato = recortar(anterior,p,escopo,True)
+            if candidato:
+                df,mes,saldos = anterior,ref,candidato
+                if alerta:
+                    notas.append(alerta)
+                break
     if not saldos:
         LOG.warning("MSC sem saldo IBGE=%s ano=%s mês=%s escopo=%s fonte=%s PO presentes=%s",
                     p["ibge"], p["ano"], mes, escopo, fonte or p.get("filtro_fonte"),
@@ -343,13 +366,15 @@ def completar(p, escopo, fonte, dados, manual, foto):
         dados.clear()
         dados["_mes_msc"] = mes
         notas.append("Liquidez na data da MSC. Sem projeção para o corte solicitado.")
-    elif fonte and dados.get("rec") is not None and all(
-            v is None or (k == "inc" and v == 0) for k, v in dados.items() if k != "rec") and manual.get("rec") is None:
-        # A receita projetada local, sozinha, não permite projetar o recorte estimado.
-        dados.pop("rec")
-    elif fonte and any(v is not None for k, v in dados.items() if k != "inc" or v != 0):
-        # Um recorte local precisa de vínculo comprovado, nunca de um rateio STN.
-        return notas + ["01 e 91 locais preservadas sem conversão automática para STN."], False
+    elif fonte:
+        # Nunca trocar saldos informados por estimativas quando os dois divergem.
+        comuns = ("dot","emp","liq","pago","disp","rp")
+        if any(dados.get(k) is not None and k in saldos and
+               Decimal(str(dados[k])).quantize(Decimal(".01")) != saldos[k] for k in comuns):
+            LOG.warning("Tesouro local divergente IBGE=%s mês=%s",p["ibge"],mes)
+            return notas + [ALERTA,"Tesouro local diverge da MSC. Saldos locais preservados."], False
+        if all(dados.get(k) is not None for k in comuns):
+            return notas, False
     if dados.get("rp") is not None and "rp" in saldos and Decimal(str(dados["rp"])) != saldos["rp"]:
         notas.append("Saldo de RP do quadro ou informado diverge da MSC. Conferir antes de utilizar.")
     for k, v in saldos.items():
@@ -361,7 +386,7 @@ def completar(p, escopo, fonte, dados, manual, foto):
         notas.append(f"MSC {mes:02d}/{p['ano']} · Caixa 1.1.1 e execução da classe 6.")
     if fonte:
         notas.append(ALERTA)
-        notas.append("STN 1500 + 2500. O agrupamento estimado de despesas por fonte tem abrangência diferente. Confirmar 01 e 91 no Audesp.")
+        notas.append("Tesouro estimado pela STN 1500 + 2500 e 1501 + 2501. Confirmar 01 e 91 no Audesp.")
     if (dados.get("disp") is None or
             (dados.get("rp") is None and (dados.get("proc") is None or dados.get("nproc") is None))):
         notas.append(ALERTA)

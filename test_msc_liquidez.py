@@ -239,9 +239,9 @@ class LiquidezMSC(unittest.TestCase):
         p = dict(P, orgao="Prefeitura Municipal de Araçoiaba da Serra")
         with patch.object(m,"carregar",return_value=(df,10,"")):
             grupos = m.despesas_estimadas(p)
-            self.assertEqual(grupos["Est. 01"],[None,134,100,80])
-            self.assertEqual(grupos["Sem mapa"],[None,67,50,40])
-            self.assertEqual(m.recortar(df,p,"Prefeitura",True)["emp"],134)
+            self.assertEqual(grupos["Est. 01"],[None,67,50,40])
+            self.assertEqual(grupos["Sem mapa"],[None,134,100,80])
+            self.assertEqual(m.recortar(df,p,"Prefeitura",True)["emp"],67)
             with patch.object(rv.an,"por_grupo",return_value=([],[])):
                 q = rv.fonte(p,{})
                 self.assertIn(m.ALERTA,q[3])
@@ -249,18 +249,18 @@ class LiquidezMSC(unittest.TestCase):
             self.assertEqual(rv.fonte(p,{"01":[10,9,8,7]})[2][0][0],"01")
             self.assertEqual(m.despesas_estimadas(dict(p,fim=11)), {})
 
-    def test_tesouro_estimado_nao_mistura_receita_local(self):
+    def test_tesouro_unificado_preserva_receita_local(self):
         p = dict(P, mun_nome="Araçoiaba da Serra")
         d = dict(inc=0,rec=15)
         with patch.object(m,"conferir_fontes",return_value=[]):
             notas, est = m.completar(p,"Prefeitura",True,d,{},(base(),10,""))
             self.assertTrue(est)
-            self.assertNotIn("rec",d)
+            self.assertEqual(d["rec"],15)
             self.assertIn(m.ALERTA,notas)
             manual = dict(rec=15)
             _, est = m.completar(p,"Prefeitura",True,manual,manual.copy(),(base(),10,""))
-            self.assertFalse(est)
-            self.assertEqual(manual,dict(rec=15))
+            self.assertTrue(est)
+            self.assertEqual((manual["rec"], manual["disp"]),(15,100))
 
 class CortesMSC(unittest.TestCase):
     def motor(self,fonte="1500"):
@@ -310,8 +310,9 @@ class CortesMSC(unittest.TestCase):
             q=l.montar(dict(P,fim=12),[],[("Consolidado","",{}),("Consolidado","01 + 91",{})])
         self.assertEqual(len(q),2)
         self.assertIn("10/2026",q[1][1][2])
-        self.assertIn("1500 + 2500",q[1][1][2])
-        self.assertEqual(q[1][2][-1][1:],["130,00","65,00"])
+        self.assertIn("Tesouro estimado (01 + 91)",q[1][1][2])
+        self.assertIn("1501 + 2501",q[1][3])
+        self.assertEqual(q[1][2][-1][1:],["130,00","130,00"])
         self.assertIn(m.ALERTA,q[1][3])
 
     def test_reserva_apos_timeout(self):
@@ -323,3 +324,70 @@ class CortesMSC(unittest.TestCase):
         self.assertIs(foto,df)
         self.assertEqual(mes,10)
         self.assertIn(m.ALERTA,aviso)
+
+class IntegracaoTesouro(unittest.TestCase):
+    def test_formatos_tesouro(self):
+        import fontes_recurso as fr
+        for codigo in (1,1.0,"01","091","91","011100000","91.110.0000","1.500","2.501",
+                       "15001001","2500000","1.501.0000",2501.0):
+            self.assertTrue(fr.tesouro(codigo),codigo)
+        for codigo in ("02","100","101","1750","1751","1701","1509",None,float("nan")):
+            self.assertFalse(fr.tesouro(codigo),codigo)
+
+    def test_receita_despesa_e_prioridade_local(self):
+        import cenarios,orcamento
+        p=dict(P,quadros={})
+        for k in ("rec","des"):
+            df=pd.DataFrame({"Fonte de recurso":["01","91","","02","011100000"],
+                             "Fonte STN":["1500","","1.501","1500",""]})
+            for c in orcamento.CAMPOS[k]:
+                df[c]=[100,200,300,5000,400]
+            p["quadros"][k]=df
+        v=cenarios.importados(p,True)
+        self.assertEqual([v[i] for i in (0,1,3,4,5,6)],[10]*6)
+
+    def test_receita_liquida_e_caixa(self):
+        import cenarios
+        df=base()
+        rec=df.iloc[:1].assign(grupo="arrecadada",centavos=9000)
+        zero=rec.assign(fonte="",centavos=0)
+        matriz=pd.concat([df,rec,zero,df.assign(fonte="2501"),df.assign(fonte="1750")])
+        with patch.object(m,"carregar",return_value=(matriz,10,"")):
+            v=cenarios.tesouro_msc(P)
+            self.assertEqual((v[1],v[4],v[8],v[9]),(90,134,200,16))
+            q=l.montar(P,[],[("Consolidado","",{}),("Consolidado","01 + 91",{})])
+            self.assertEqual(q[2][2][1][2],"18,00")
+            self.assertEqual(q[1][2][-1][2],"130,00")
+            self.assertEqual(q[2][2][-1][2],"121,20")
+        matriz.loc[matriz.fonte.eq(""),"centavos"]=99
+        d=m.recortar(matriz,P,"Consolidado",True)
+        self.assertNotIn("arrecadada",d)
+        self.assertEqual(d["disp"],200)
+
+    def test_contas_receita_sem_dupla_contagem(self):
+        caixa=resposta(1,[("111110100",80,"D")])
+        orc=resposta(6,[("621100000",12,"C"),("621200000",70,"C"),
+                        ("621300000",10,"D"),("622130400",15,"C")])
+        with patch.object(m.requests,"get",side_effect=[caixa,orc]):
+            df=m.obter("3502903",2026,10)
+        self.assertEqual(m.recortar(df,P,"Consolidado",True)["arrecadada"],60)
+
+    def test_corte_anterior_so_tesouro(self):
+        atual=base().assign(fonte="1700")
+        anterior=base().assign(mes=9)
+        with patch.object(m,"carregar",side_effect=[(atual,10,""),(anterior,9,"")]):
+            q=l.montar(P,[],[("Consolidado","",{}),("Consolidado","01 + 91",{})])
+        self.assertIn("09/2026",q[1][1][2])
+        self.assertNotIn("09/2026",q[1][1][1])
+        self.assertEqual(q[1][2][-1][2],"65,00")
+        self.assertEqual(q[2][2][-1][2],"—")
+
+    def test_liquidez_parcial_visivel(self):
+        df=base()
+        df.loc[df.grupo=="rp","fonte"]="1700"
+        with patch.object(m,"carregar",return_value=(df,10,"")):
+            q=l.montar(P,[],[("Consolidado","",{}),("Consolidado","01 + 91",{})])
+        self.assertEqual(q[1][2][1][2],"—")
+        self.assertEqual(q[1][2][-1][2],"73,00")
+        self.assertIn("parcial",q[1][1][2])
+        self.assertIn(m.ALERTA,q[1][3])

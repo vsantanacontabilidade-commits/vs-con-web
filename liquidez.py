@@ -19,7 +19,7 @@ def saldo(base,*menos):
     if base is not None and None not in menos:
         return base-sum(menos)
 
-def calcular(mes, dados, escopo="Prefeitura"):
+def calcular(mes, dados, escopo="Prefeitura", *, parcial=False):
     if not 1<=mes<=12:
         raise ValueError("Mês inválido.")
     if isinstance(dados.get("ajuste"), str) and not dados["ajuste"].strip():
@@ -41,6 +41,9 @@ def calcular(mes, dados, escopo="Prefeitura"):
         rp=cent(dados.get("rp"))
     pagar,liquidar=saldo(l,p),saldo(e,l)
     atual=saldo(disp,rp,pagar,liquidar,-aj if aj is not None else None)
+    if parcial and atual is None and any(x is not None for x in (disp,rp,pagar,liquidar)):
+        atual=(disp or D(0))-(rp or D(0))-(pagar or D(0))-(liquidar or D(0))+aj
+        avisos.extend([msc.ALERTA,"Liquidez parcial do Tesouro. Linhas sem saldo foram excluídas da soma."])
     if any(x is not None and x<0 for x in (rp,proc,nproc,pagar,liquidar,e,l,p)):
         atual=None
         avisos.append("Conferir RP e ordem dos estágios da despesa.")
@@ -141,10 +144,11 @@ def tesouro(p,d):
     df=tcesp.movimentos(prev,"receitas")
     if df.empty:
         return
-    cod=fr.codigos(df,fr.CAMPOS["Fonte de recurso"])
-    if not cod.str.fullmatch(r"[0-9]{2}").all():
+    local=fr.codigos(df,fr.CAMPOS["Fonte de recurso"])
+    stn=fr.codigos(df,fr.CAMPOS["Fonte STN"])
+    if (local.eq("") & stn.eq("")).any():
         return
-    grupo=df.loc[cod.isin(["01","91"])]
+    grupo=df.loc[fr.filtro_tesouro(df.assign(local=local,stn=stn),"local","stn")]
     if grupo.competencia.nunique()==12-p["fim"] and grupo.centavos.notna().all():
         base=D(int(grupo.centavos.sum()))/100
         d["rec"]=cent(base*(1+D(str(p["taxa_cenario"]))/100))
@@ -210,8 +214,13 @@ def montar(p,paginas,entradas):
                     preencher("rec",r[3])
         if escopo=="Consolidado" and not p.get("filtro_fonte"):
             completar_rp(p,d,fonte,linhas)
+        falha_local=False
         if fonte and (escopo=="Consolidado" or p.get("orgao")):
-            tesouro(p,d)
+            try:
+                tesouro(p,d)
+            except Exception:
+                msc.LOG.exception("Histórico Tesouro IBGE=%s ano=%s",p.get("ibge"),p["ano"])
+                falha_local=True
         if not fonte and escopo=="Consolidado" and not p.get("filtro_fonte"):
             for r in linhas("Orçamento e arrecadação • comparação anual"):
                 if r[0].startswith("Projeção de "):
@@ -226,6 +235,13 @@ def montar(p,paginas,entradas):
             except Exception:
                 msc.LOG.exception("Liquidez IBGE=%s ano=%s mês=%s",p["ibge"],p["ano"],p["fim"])
                 notas=[msc.ALERTA]
+        if falha_local:
+            notas.append(msc.ALERTA)
+        if (p["fim"]<12 and not d.get("_mes_msc") and d.get("rec") is None
+                and d.get("arrecadada") is not None and not p.get("filtro_fonte")
+                and escopo in ("Prefeitura","Consolidado")):
+            d["rec"]=cent(d["arrecadada"]*(12-p["fim"])/p["fim"])
+            notas.append(("Tesouro" if fonte else "Geral")+" • Receita restante estimada pela média mensal da MSC.")
         # Dados da consulta e valores explícitos precedem o histórico.
         anterior=None if fonte and nacional else d.get("_anterior")
         if anterior:
@@ -260,7 +276,18 @@ def montar(p,paginas,entradas):
                 except Exception:
                     msc.LOG.exception("Projeção de repasse IBGE=%s ano=%s mês=%s",p["ibge"],p["ano"],p["fim"])
                     notas.append(msc.ALERTA)
-        resultado=calcular(p["fim"],d,escopo)
+        resultado=calcular(p["fim"],d,escopo,parcial=bool(fonte and nacional))
+        if (fonte and nacional and not d.get("_mes_msc") and p["fim"]<12
+                and escopo=="Prefeitura" and d.get("rep") is None and not d.get("inc")):
+            # Mantém o traço na linha do repasse e identifica as duas projeções parciais.
+            for chave,despesa in (("ritmo","media"),("integral","novos")):
+                if None not in (resultado["atual"],resultado["rec"],resultado[despesa]):
+                    resultado[chave]=resultado["atual"]+resultado["rec"]-resultado[despesa]
+            resultado["sem_repasse"]=True
+            notas.extend([msc.ALERTA,"Projeção parcial do Tesouro sem dedução dos repasses à Câmara não identificados por fonte."])
+        if fonte and nacional and any(resultado[k] is None for k in ("disp","rp","pagar","liquidar")):
+            resultado["parcial"]=True
+            msc.LOG.warning("Tesouro parcial IBGE=%s ano=%s corte=%s",p.get("ibge"),p["ano"],p["fim"])
         if foto:
             status=status_auditoria(resultado,notas)
             msc.LOG.info("Liquidez %s IBGE=%s ano=%s mês=%s órgão=%s fonte=%s",
@@ -269,11 +296,11 @@ def montar(p,paginas,entradas):
                 notas.append(msc.ALERTA)
         resultado["avisos"][:0]=notas
         if d.get("_mes_msc") is not None:
-            resultado["referencia"] = f"{foto[1]:02d}/{p['ano']}"
+            resultado["referencia"] = f"{d['_mes_msc']:02d}/{p['ano']}"
             for chave in ("integral","ritmo","novos","media","rec","rep"):
                 resultado[chave]=None
         if len(entradas)>1:
-            prefixo=("STN 1500 + 2500" if nacional else "Tesouro 01 + 91") if fonte else "Todas as fontes"
+            prefixo=("Tesouro estimado" if nacional else "Tesouro 01 + 91") if fonte else "Todas as fontes"
             resultado["avisos"]=[prefixo+" — "+a if a.startswith("Faltam") else a for a in resultado["avisos"]]
         if anterior:
             resultado["avisos"].insert(0,"Complemento do PDF anterior da Prefeitura. Confira os saldos.")
@@ -285,8 +312,10 @@ def montar(p,paginas,entradas):
     quadros=resumir(*saida,entradas[0][0],p["fim"])
     if nacional:
         titulo,campos,linhas_base,_=quadros[0]
-        quadros[0]=(titulo,campos,linhas_base,"O recorte STN 1500 + 2500 já integra o total.")
-        campos[2]="STN • 1500 + 2500"
+        quadros[0]=(titulo,campos,linhas_base,"Tesouro estimado (01 + 91) já incluído no total.")
+        campos[2]="Tesouro estimado (01 + 91)"
+        if saida[1].get("parcial"):
+            campos[2]="Tesouro parcial (01 + 91)"
         if saida[1].get("referencia"):
             campos[2]+=" • "+saida[1]["referencia"]
     return quadros
@@ -338,6 +367,8 @@ def resumir(geral, tesouro, escopo, mes, rotulo=None):
     for metodo,despesa,resultado,nota in [
         ("média dos empenhos","media","ritmo",f"Empenhos acumulados ÷ {mes} × {12-mes}."),
         ("saldo integral da dotação","novos","integral",integral)]:
+        if tesouro and tesouro.get("sem_repasse"):
+            nota+=" Tesouro parcial, antes dos repasses à Câmara."
         linhas=comum+[linha("(-) Novos empenhos",despesa),linha("(=) Liquidez projetada",resultado)]
         quadros.append(("Liquidez projetada até 31/12 - "+metodo,campos,linhas,nota))
     return quadros
@@ -430,14 +461,14 @@ class MotorApuracaoVSCon:
             if local:
                 return "local", local in ("01","91")
             if nacional:
-                return "stn", nacional[:4] in ("1500","2500")
+                return "stn", fr.tesouro(nacional)
             return "", False
         fontes = d["fonte_recurso"].map(grupo)
         return d.assign(sistema=fontes.str[0], tesouro=fontes.str[1])
 
     def gerar_quadro_liquidez(self, ano, mes_corte):
         import pandas as pd
-        geral, grupo = "Todas as fontes", "STN - 1500 + 2500 (Tesouro)"
+        geral, grupo = "Todas as fontes", "Tesouro estimado (1500 + 2500 + 1501 + 2501)"
         colunas = [geral, grupo]
         resultado = {}
         try:
@@ -468,7 +499,7 @@ class MotorApuracaoVSCon:
                     raise ValueError("Saldo inválido")
                 return n
             for filtro,nome in enumerate(colunas):
-                if filtro and sistemas not in ({"local"},{"stn"}):
+                if filtro and ("" in sistemas or any(df.sistema.nunique()>1 for df in (mov,orc))):
                     raise ValueError("Classificações de fonte divergentes ou ausentes")
                 a,b = (df.loc[df.tesouro] if filtro else df for df in (mov,orc))
                 def somar(prefixos, natureza):
