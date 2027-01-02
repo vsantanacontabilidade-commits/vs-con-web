@@ -125,13 +125,12 @@ def tesouro(p,d):
     """Exige códigos locais e a mesma abrangência dos dois exercícios."""
     import tcesp
     import fontes_recurso as fr
-    from gerencial import recortar
     if p.get("filtro_fonte"):
         return
     if any(d.get(k) is None for k in ("dot","emp","liq","pago")):
         por_fonte=[]
         for codigo in ("01","91"):
-            v,_,cobertura,_=recortar(dict(p,filtro_fonte=("Fonte de recurso",codigo)))
+            v,cobertura=msc.execucao_local(p,codigo)
             por_fonte.append((v,cobertura))
         for k,n in (("dot","Dotação atualizada"),("emp","Empenhada"),("liq","Liquidada"),("pago","Paga")):
             if d.get(k) is None and all(v.get(n) is not None and (k=="dot" or n in ok) for v,ok in por_fonte):
@@ -151,6 +150,16 @@ def tesouro(p,d):
         d["rec"]=cent(base*(1+D(str(p["taxa_cenario"]))/100))
 
 
+def status_auditoria(resultado, notas):
+    """A classificação se refere somente à coluna de liquidez do período."""
+    if resultado["atual"] is None:
+        return "BLOQUEADO"
+    if (any(msc.ALERTA in n or "diverge" in n or "sem conversão" in n for n in notas)
+            or any("presumido" in n for n in resultado["avisos"])):
+        return "ALERTA_DIVERGENCIA"
+    return "APROVADO"
+
+
 def montar(p,paginas,entradas):
     qs=[q for pg in paginas for q in pg]
     def linhas(prefixo):
@@ -158,6 +167,7 @@ def montar(p,paginas,entradas):
     saida=[]
     foto=None
     nacional=False
+    p=dict(p, _execucao_local={})  # restrito a esta montagem e a este órgão
     for escopo,fonte,dados in entradas:
         d=dict(dados)
         def preencher(k,v):
@@ -251,6 +261,12 @@ def montar(p,paginas,entradas):
                     msc.LOG.exception("Projeção de repasse IBGE=%s ano=%s mês=%s",p["ibge"],p["ano"],p["fim"])
                     notas.append(msc.ALERTA)
         resultado=calcular(p["fim"],d,escopo)
+        if foto:
+            status=status_auditoria(resultado,notas)
+            msc.LOG.info("Liquidez %s IBGE=%s ano=%s mês=%s órgão=%s fonte=%s",
+                         status,p["ibge"],p["ano"],p["fim"],escopo,fonte or p.get("filtro_fonte"))
+            if status=="BLOQUEADO":
+                notas.append(msc.ALERTA)
         resultado["avisos"][:0]=notas
         if foto and foto[1] and foto[1]!=p["fim"]:
             resultado["integral"]=resultado["ritmo"]=None

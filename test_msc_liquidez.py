@@ -154,3 +154,39 @@ class LiquidezMSC(unittest.TestCase):
         notas, _ = m.completar(p, "Prefeitura", False, dados, {}, (df,10,""))
         self.assertIn("500.000,00", " ".join(notas))
         self.assertEqual(dados["dot"], D("300407617.41"))
+
+    def test_po_municipal_e_filtro_vazio(self):
+        tabela = pd.concat([base().assign(poder=k) for k in ("10111", "10132", "20211")])
+        self.assertEqual(m.recortar(tabela, P, "RPPS", False)["disp"], 100)
+        for escopo in ("Prefeitura", "Câmara"):
+            with self.assertLogs(m.LOG) as logs:
+                notas, _ = m.completar(dict(P, mun_nome="Araçoiaba da Serra"), escopo, False,
+                                       {}, {}, (tabela, 10, ""))
+            self.assertIn(m.ALERTA, notas)
+            self.assertIn("10111", str(logs.output))
+
+    def test_rejeita_outra_competencia_ou_ente(self):
+        for troca in (dict(mes=9), dict(ano=2025), dict(ibge="3510302")):
+            dados = {}
+            notas, _ = m.completar(P, "Consolidado", False, dados, {}, (base().assign(**troca),10,""))
+            self.assertFalse(dados)
+            self.assertIn(m.ALERTA, notas)
+
+    def test_alerta_sem_rreo_e_por_fonte(self):
+        df = base()
+        self.assertIn(m.ALERTA, m.conferir_dotacao(df,P,10))
+        self.assertEqual(m.conferir_dotacao(df,P,9), [])
+        valores = dict(Empenhada=0, Liquidada=0, Paga=0)
+        with patch("gerencial.recortar", side_effect=[(valores, {}, set(valores), []), TimeoutError()]):
+            with self.assertLogs(m.LOG):
+                notas = m.conferir_fontes(P)
+        self.assertIn("91", notas[-1])
+        self.assertNotIn("01", notas[-1])
+        self.assertIn(m.ALERTA, notas)
+
+    def test_status_auditoria(self):
+        d = dict(disp=100, rp=8, emp=67, liq=50, pago=40, ajuste=0)
+        r = l.calcular(10,d)
+        self.assertEqual(l.status_auditoria(r, []), "APROVADO")
+        self.assertEqual(l.status_auditoria(r, [m.ALERTA]), "ALERTA_DIVERGENCIA")
+        self.assertEqual(l.status_auditoria(l.calcular(10,dict(d,rp=None)), []), "BLOQUEADO")

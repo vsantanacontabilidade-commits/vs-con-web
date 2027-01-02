@@ -145,6 +145,8 @@ def prefeitura(p):
 def recortar(df, p, escopo, tesouro):
     if escopo == "Câmara":
         df = df.loc[df.poder == "20231"]
+    elif escopo == "RPPS":
+        df = df.loc[df.poder == "10132"]
     elif escopo == "Prefeitura" and prefeitura(p):
         df = df.loc[df.poder == "10131"]
     elif escopo != "Consolidado" or p.get("orgao"):
@@ -180,9 +182,70 @@ def aplicavel(p, escopo):
     if p.get("filtro_fonte") and p["filtro_fonte"][0] != "Fonte STN":
         return False
     orgao = p.get("orgao")
-    return ((escopo == "Prefeitura" and prefeitura(p)) or
+    return ((escopo == "RPPS" and not orgao) or
+            (escopo == "Prefeitura" and prefeitura(p)) or
             (escopo == "Consolidado" and not orgao) or
             (escopo == "Câmara" and orgao and tcesp.categoria(orgao) == "Câmara"))
+
+
+def conferir_dotacao(df, p, mes):
+    """Compara o município inteiro no mesmo bimestre, mesmo em relatório isolado."""
+    if mes % 2:
+        return []
+    ausente = "Dotação municipal não conciliada com o RREO do bimestre."
+    try:
+        rreo = p.get("df_rreo")
+        if rreo is not None and not rreo.empty:
+            a = fiscal.anexo(rreo, 1)
+            a = a.loc[a.cod_ibge.astype(str).eq(str(p["ibge"])) & a.exercicio.eq(p["ano"])
+                      & a.periodo.eq(mes // 2) & a.periodicidade.eq("B")]
+            totais = a.loc[a.cod_conta.eq("TotalDespesas") &
+                           a.coluna.str.fullmatch("DOTAÇÃO ATUALIZADA.*", case=False, na=False), "valor"]
+            grupos = ["disponivel", "indisponivel", "liquidar", "em_liquidacao", "pagar", "pago"]
+            if len(totais) == 1 and {"disponivel", "pago"}.issubset(df.grupo):
+                total = Decimal(str(totais.iloc[0]))
+                municipal = Decimal(int(df.loc[df.grupo.isin(grupos), "centavos"].sum())) / 100
+                if total.is_finite():
+                    dif = abs(municipal - total)
+                    if dif <= Decimal("0.01"):
+                        return []
+                    def brl(x):
+                        return f"{x:,.2f}".translate(str.maketrans(".,", ",."))
+                    msg = (f"Dotação municipal diverge em R$ {brl(dif)} "
+                           f"(MSC R$ {brl(municipal)}, RREO R$ {brl(total)}). Conferir a projeção.")
+                    LOG.warning("IBGE=%s %s/%s %s", p["ibge"], mes, p["ano"], msg)
+                    return [msg]
+        LOG.warning("IBGE=%s %s/%s %s", p["ibge"], mes, p["ano"], ausente)
+    except Exception:
+        LOG.exception("Conferência RREO IBGE=%s ano=%s mês=%s", p["ibge"], p["ano"], mes)
+    return [ALERTA, ausente]
+
+
+def execucao_local(p, codigo):
+    from gerencial import recortar as detalhar
+    cache = p.get("_execucao_local", {})
+    if codigo not in cache:
+        try:
+            v, _, cobertura, _ = detalhar(dict(p, filtro_fonte=("Fonte de recurso", codigo)))
+            cache[codigo] = (v, cobertura)
+        except Exception:
+            LOG.exception("Fonte local %s IBGE=%s ano=%s mês=%s", codigo, p["ibge"], p["ano"], p["fim"])
+            cache[codigo] = ({}, set())
+    return cache[codigo]
+
+
+def conferir_fontes(p):
+    """A coluna local só está completa se cada fonte tiver evidência de execução."""
+    faltam = []
+    for codigo in ("01", "91"):
+        v, cobertura = execucao_local(p, codigo)
+        if not all(k in cobertura and v.get(k) is not None for k in ("Empenhada", "Liquidada", "Paga")):
+            faltam.append(codigo)
+    if faltam:
+        msg = "Execução local sem confirmação por fonte: " + ", ".join(faltam) + "."
+        LOG.warning("IBGE=%s %s/%s %s", p["ibge"], p["fim"], p["ano"], msg)
+        return [ALERTA, msg]
+    return []
 
 
 def completar(p, escopo, fonte, dados, manual, foto):
@@ -191,32 +254,26 @@ def completar(p, escopo, fonte, dados, manual, foto):
     notas = [aviso] if aviso else []
     if df is None:
         return notas, False
+    for campo, esperado in (("ibge", str(p["ibge"])), ("ano", p["ano"]), ("mes", mes)):
+        if campo in df and not df[campo].eq(esperado).all():
+            LOG.error("Base incompatível campo=%s IBGE=%s ano=%s mês=%s", campo, p["ibge"], p["ano"], mes)
+            return notas + [ALERTA, "Base MSC incompatível com a consulta."], False
+    if fonte and not p.get("filtro_fonte") and mes == p["fim"]:
+        notas.extend(conferir_fontes(p))
     saldos = recortar(df, p, escopo, fonte)
     if not saldos:
-        return notas + [ALERTA], False
+        LOG.warning("MSC sem saldo IBGE=%s ano=%s mês=%s escopo=%s fonte=%s PO presentes=%s",
+                    p["ibge"], p["ano"], mes, escopo, fonte or p.get("filtro_fonte"),
+                    sorted(set(df.poder.astype(str))))
+        return notas + [ALERTA, f"Sem saldo MSC para o recorte de {escopo}."], False
     if escopo == "Prefeitura" and not fonte and mes == p["fim"]:
         if any(dados.get(k) is not None and k in saldos and
                Decimal(str(dados[k])).quantize(Decimal("0.01")) != saldos[k]
                for k in ("emp", "liq", "pago")):
             return notas + [ALERTA, "Execução do órgão diverge do PO 10131. MSC não combinada."], False
         notas.append("Prefeitura, PO 10131. Dotação da MSC pelos créditos 6.2.2.1, quando ausente.")
-        rreo = p.get("df_rreo")
-        if not p.get("filtro_fonte") and mes % 2 == 0 and rreo is not None and not rreo.empty:
-            try:
-                a = fiscal.anexo(rreo, 1)
-                a = a.loc[a.cod_ibge.astype(str).eq(str(p["ibge"])) & a.exercicio.eq(p["ano"])
-                          & a.periodo.eq(mes // 2) & a.periodicidade.eq("B")]
-                total = fiscal.cel(a, "TotalDespesas", "DOTAÇÃO ATUALIZADA.*")
-                if total is not None and "dot" in saldos:
-                    grupos = ["disponivel", "indisponivel", "liquidar", "em_liquidacao", "pagar", "pago"]
-                    municipal = Decimal(int(df.loc[df.grupo.isin(grupos), "centavos"].sum())) / 100
-                    dif = abs(municipal - Decimal(str(total)))
-                    if dif >= Decimal("0.01"):
-                        brl = f"{dif:,.2f}".translate(str.maketrans(".,", ",."))
-                        notas.append(f"Dotação municipal MSC e RREO divergente em R$ {brl}. Conferir a projeção.")
-            except Exception:
-                LOG.exception("Conferência RREO IBGE=%s ano=%s mês=%s", p["ibge"], p["ano"], mes)
-                notas.append(ALERTA)
+    if not fonte and not p.get("filtro_fonte"):
+        notas.extend(conferir_dotacao(df, p, mes))
     anterior = mes != p["fim"]
     if anterior:
         notas.append(f"{ALERTA} Última MSC conjunta em {mes:02d}/{p['ano']}.")
