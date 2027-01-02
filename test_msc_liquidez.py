@@ -190,3 +190,33 @@ class LiquidezMSC(unittest.TestCase):
         self.assertEqual(l.status_auditoria(r, []), "APROVADO")
         self.assertEqual(l.status_auditoria(r, [m.ALERTA]), "ALERTA_DIVERGENCIA")
         self.assertEqual(l.status_auditoria(l.calcular(10,dict(d,rp=None)), []), "BLOQUEADO")
+
+    def test_formatos_fonte_msc_e_local(self):
+        from fontes_recurso import codigo_msc, codigo
+        for raw, esperado in [("1.500", "1500"), ("1500", "1500"), ("1.500.1001","15001001"),
+                              ("2-501-0000","25010000"), ("5000000",""), ("1500x",""),
+                              (None,""), ("01",""), ("91","")]:
+            self.assertEqual(codigo_msc(raw), esperado)
+        self.assertEqual(codigo_msc("5010000", 2), "25010000")
+        self.assertEqual(codigo_msc("1500", 2), "")
+        for raw, esperado in [("001","01"), ("1","01"), ("091","91"), ("100",""),
+                              ("101",""), ("102",""), ("1500","")]:
+            self.assertEqual(codigo(raw,"ds_fonte_recurso"),esperado)
+
+    def test_grupo_stn_e_complementos(self):
+        df = base()
+        tabela = pd.concat([df.assign(fonte=k) for k in
+                            ("1.500.1001","15001002","2500","1501","25010000","1759")])
+        self.assertEqual(m.recortar(tabela,P,"Prefeitura",True), {})
+        self.assertEqual(m.recortar(tabela,P,"Consolidado",True)["disp"],500)
+        for codigo, esperado in [("1.500",200), ("1.500.1001",100), ("25000000",None)]:
+            p = dict(P,filtro_fonte=("Fonte STN",codigo))
+            self.assertEqual(m.recortar(tabela,p,"Consolidado",False).get("disp"),esperado)
+        self.assertEqual(m.recortar(df.assign(fonte="01"),P,"Consolidado",True),{})
+
+    def test_sem_rp_na_fonte_nao_gera_zero(self):
+        df = base()
+        df.loc[df.grupo=="rp","fonte"]="1759"
+        d = m.recortar(df,P,"Consolidado",True)
+        self.assertNotIn("rp", d)
+        self.assertIsNone(l.calcular(10,d)["atual"])

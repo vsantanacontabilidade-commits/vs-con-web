@@ -31,6 +31,25 @@ ALIAS = {
 }
 
 
+GRUPO_STN = ("1500", "2500", "1501", "2501")
+
+
+def codigo_msc(valor, ano_fonte=None):
+    """Preserva o complemento. Não infere o exercício pela data do relatório."""
+    texto = str(valor).strip()
+    if not re.fullmatch(r"[0-9]+(?:[. -][0-9]+)*", texto):
+        return ""
+    digitos = re.sub(r"[. -]", "", texto)
+    ano = str(ano_fonte).strip()
+    if len(digitos) in (3, 7) and ano in ("1", "2", "9"):
+        digitos = ano + digitos
+    if len(digitos) not in (4, 8) or digitos[0] not in "129":
+        return ""
+    if ano in ("1", "2", "9") and ano != digitos[0]:
+        return ""
+    return digitos
+
+
 def codigo(v, campo):
     if pd.isna(v):
         return ""
@@ -45,6 +64,8 @@ def codigo(v, campo):
         return ""
     cod = m[1]
     if campo == "ds_fonte_recurso":
+        if cod in ("001", "091"):
+            return cod[-2:]
         return cod.zfill(2) if re.fullmatch(r"\d{1,2}",cod) else ""
     return cod
 

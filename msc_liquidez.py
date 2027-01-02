@@ -10,10 +10,11 @@ import streamlit as st
 
 import base_fiscal as db
 import fiscal
+from fontes_recurso import codigo_msc, GRUPO_STN
 import tcesp
 
 LOG = logging.getLogger(__name__)
-TIPO = "msc_liquidez_v2"
+TIPO = "msc_liquidez_v3"
 ALERTA = "DADO PARCIAL / PENDÊNCIA DE FONTE EXTERNA · Potencial Cliente — verificar."
 GRUPOS = {
     "62211": "disponivel", "62212": "indisponivel",
@@ -51,7 +52,7 @@ def buscar(ibge, ano, mes, classe):
             if not grupo:
                 continue
             poder = str(r["poder_orgao"] or "")
-            fonte = str(r["fonte_recursos"] or "").replace(".", "")
+            fonte = codigo_msc(r.get("fonte_recursos"), r.get("ano_fonte_recursos"))
             valor = Decimal(str(r["valor"])) * 100
             if (not poder.isdigit() or r["natureza_conta"] not in ("C", "D")
                     or not valor.is_finite() or valor < 0 or valor != int(valor)):
@@ -153,16 +154,21 @@ def recortar(df, p, escopo, tesouro):
         return {}
     filtro = p.get("filtro_fonte")
     if filtro or tesouro:
-        if not df.fonte.str.fullmatch(r"[0-9]{4}").all():
+        codigos = df.fonte.map(codigo_msc)
+        if codigos.eq("").any():
+            LOG.warning("Fonte MSC inválida ou ausente IBGE=%s ano=%s órgão=%s",
+                        p.get("ibge"), p.get("ano"), escopo)
             return {}
         if filtro:
             campo, codigo = filtro
-            if campo != "Fonte STN":
+            alvo = codigo_msc(codigo)
+            if campo != "Fonte STN" or not alvo:
                 return {}
-            fontes = [str(codigo).replace(".", "")]
+            if len(alvo) == 8 and codigos.eq(alvo[:4]).any():
+                return {}  # uma fonte agregada não comprova seu detalhamento
+            df = df.loc[codigos.str.startswith(alvo)]
         else:
-            fontes = ["1500", "2500"]
-        df = df.loc[df.fonte.isin(fontes)]
+            df = df.loc[codigos.str[:4].isin(GRUPO_STN)]
     v = {k: Decimal(int(x))/100 for k, x in df.groupby("grupo").centavos.sum().items()}
     saida = {k: v[k] for k in ("disp", "rp") if k in v}
     if "pago" in v:
@@ -295,7 +301,7 @@ def completar(p, escopo, fonte, dados, manual, foto):
     if not anterior:
         notas.append(f"MSC {mes:02d}/{p['ano']} · Caixa 1.1.1 e execução da classe 6.")
     if fonte:
-        notas.append("Recorte STN 1500 + 2500, sem equivalência automática com 01 + 91.")
+        notas.append("STN 1500, 2500, 1501 e 2501. Sem equivalência automática com 01 + 91.")
     if (dados.get("disp") is None or
             (dados.get("rp") is None and (dados.get("proc") is None or dados.get("nproc") is None))):
         notas.append(ALERTA)

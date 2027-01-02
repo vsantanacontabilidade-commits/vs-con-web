@@ -227,7 +227,7 @@ def montar(p,paginas,entradas):
                 msc.LOG.exception("Liquidez IBGE=%s ano=%s mês=%s",p["ibge"],p["ano"],p["fim"])
                 notas=[msc.ALERTA]
         # Dados da consulta e valores explícitos precedem o histórico.
-        anterior=d.get("_anterior")
+        anterior=None if fonte and nacional else d.get("_anterior")
         if anterior:
             for k,v in anterior.items():
                 if k=="rp" and (d.get("proc") is not None or d.get("nproc") is not None):
@@ -285,7 +285,7 @@ def montar(p,paginas,entradas):
         titulo,campos,linhas_base,_=quadros[0]
         quadros[0]=(titulo,campos,linhas_base,"A coluna STN já integra o total.")
         for _,campos,_,_ in quadros:
-            campos[2]="STN • 1500 + 2500"
+            campos[2]="STN 1500/2500/1501/2501"
     return quadros
 
 
